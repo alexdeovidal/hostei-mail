@@ -1,0 +1,60 @@
+name: Hostei Mail - recuperação independente isolada
+on:
+  push:
+    branches: [hostei-homologacao-restore]
+    paths:
+      - 'hostei/tests/backup_restore.py'
+      - '.github/workflows/hostei-backup-restore.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hostei-mail-recovery-isolated
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STALWART_IMAGE: hostei-stalwart:homologacao
+    steps:
+      - name: Checkout Hostei Mail
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout motor Community fixado
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alexdeovidal/hostei-mail-server
+          ref: 64f953dd8326d7115c891a177df47ca559603240
+          path: .hostei-server
+          persist-credentials: false
+      - name: Preparar teste e compilar motor próprio sem Enterprise
+        run: |
+          python3 -m py_compile hostei/tests/backup_restore.py hostei/tests/s3_smoke.py
+          docker build -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server
+          docker image inspect "$STALWART_IMAGE" --format '{{.Id}}'
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          docker build --build-arg STALWART_IMAGE="$STALWART_IMAGE" -t hostei-stalwart:restore-test integration/stalwart
+          docker image inspect hostei-stalwart:restore-test --format '{{.Id}}'
+      - name: Preparar SDK S3
+        run: |
+          python3 -m venv /tmp/hostei-restore-venv
+          /tmp/hostei-restore-venv/bin/pip install boto3==1.40.70
+      - name: Executar snapshot frio, verificação e recuperação independente
+        run: /tmp/hostei-restore-venv/bin/python hostei/tests/backup_restore.py
+      - name: Logs de diagnóstico fictícios
+        if: failure()
+        run: |
+          for stage in source restore; do
+            docker logs --tail=100 "hostei-dr-$stage-mail" 2>&1 || true
+          done
+      - name: Encerrar recursos descartáveis
+        if: always()
+        run: |
+          for stage in source restore; do
+            p="hostei-dr-$stage"
+            docker rm -f "$p-mail" "$p-moto" 2>/dev/null || true
+            docker volume rm "$p-data" "$p-config" 2>/dev/null || true
+            docker network rm "$p" 2>/dev/null || true
+          done

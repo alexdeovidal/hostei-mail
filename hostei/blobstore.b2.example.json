@@ -1,0 +1,24 @@
+{
+  "@type": "S3",
+  "bucket": "SUBSTITUIR_BUCKET_PRIVADO",
+  "region": {
+    "@type": "Custom",
+    "url": "https://s3.REGIAO.backblazeb2.com",
+    "region": "REGIAO"
+  },
+  "accessKeyId": {
+    "@type": "EnvironmentVariable",
+    "variableName": "B2_APP_KEY_ID"
+  },
+  "secretKey": {
+    "@type": "EnvironmentVariable",
+    "variableName": "B2_APP_KEY"
+  },
+  "sessionToken": {
+    "@type": "None"
+  },
+  "allowInvalidCerts": false,
+  "verifyAfterWrite": true,
+  "timeout": 30000,
+  "maxRetries": 3
+}

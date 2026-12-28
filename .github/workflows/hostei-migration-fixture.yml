@@ -1,0 +1,61 @@
+name: Hostei Mail - migração Maildir sintética
+on:
+  push:
+    branches: [hostei-piloto-staged]
+    paths:
+      - 'hostei/tests/migration_smoke.py'
+      - 'hostei/tests/dovecot/**'
+      - '.github/workflows/hostei-migration-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hostei-migration-fixture
+  cancel-in-progress: true
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      STALWART_IMAGE: hostei-stalwart:homologacao
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alexdeovidal/hostei-mail-server
+          ref: 64f953dd8326d7115c891a177df47ca559603240
+          path: .hostei-server
+          persist-credentials: false
+      - name: Validar sintaxe e compilar motor Community fixado
+        run: |
+          python3 -m py_compile hostei/tests/migration_smoke.py
+          docker build -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server
+          docker image inspect "$STALWART_IMAGE" --format '{{.Id}}'
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          docker build --build-arg STALWART_IMAGE="$STALWART_IMAGE" -t hostei-stalwart:migration-fixture integration/stalwart
+      - name: Criar Dovecot Maildir descartável e credencial fictícia
+        run: |
+          docker build -t hostei-dovecot:fixture hostei/tests/dovecot
+          docker image inspect hostei-dovecot:fixture --format '{{.Id}}'
+          docker run --rm --entrypoint dovecot hostei-dovecot:fixture --version
+          h="$(openssl passwd -6 -salt hostei-ci 'synthetic-Migration-Auth-2026!')"
+          printf 'migrate@example.org:{SHA512-CRYPT}%s\n' "$h" > "$RUNNER_TEMP/hostei-dovecot-users"
+          chmod 644 "$RUNNER_TEMP/hostei-dovecot-users"
+          docker run -d --name hostei-migration-source -p 127.0.0.1:21143:143 -v "$RUNNER_TEMP/hostei-dovecot-users:/run/fixture-users:ro" hostei-dovecot:fixture
+      - name: Iniciar destino de teste sem clientes
+        run: |
+          docker run -d --name hostei-migration-dest -p 127.0.0.1:22143:143 -p 127.0.0.1:22025:587 -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret -e TEST_ACCOUNT_PASSWORD=test-pass-123 hostei-stalwart:migration-fixture
+      - name: Testar Maildir, hash, alias, flags, data e delta sem duplicação
+        run: python3 hostei/tests/migration_smoke.py
+      - name: Logs fictícios em falha
+        if: failure()
+        run: |
+          docker logs --tail=100 hostei-migration-source || true
+          docker logs --tail=100 hostei-migration-dest || true
+      - name: Encerrar somente fixtures
+        if: always()
+        run: |
+          docker rm -fv hostei-migration-source hostei-migration-dest 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/hostei-dovecot-users"

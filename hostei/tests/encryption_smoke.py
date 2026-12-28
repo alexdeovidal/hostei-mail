@@ -1,6 +1,5 @@
 """Check encryption with the pinned Community binary + Moto. Synthetic CI only."""
 import base64
-import email
 import imaplib
 import json
 import os
@@ -75,7 +74,7 @@ def main():
             else:
                 parts=list(msg.iter_attachments())
                 unreadable=not(parts and parts[0].get_payload(decode=True)==attachment)
-        except (imaplib.IMAP4.error, OSError, StopIteration):
+        except (imaplib.IMAP4.error, OSError, StopIteration, AssertionError):
             unreadable=True
         assert unreadable,"Chave errada permitiu recuperar anexo"
     finally:

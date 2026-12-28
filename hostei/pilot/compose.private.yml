@@ -1,0 +1,68 @@
+# VPS exclusiva - estágio privado. Nenhuma porta pública ou MX.
+# Use arquivo de ambiente FORA do checkout, com permissões 0600.
+name: hostei-pilot
+services:
+  stalwart:
+    image: "${HOSTEI_SERVER_IMAGE:?imagem local aprovada e fixada}"
+    pull_policy: never
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:1587:587"
+      - "127.0.0.1:1993:993"
+    environment:
+      B2_APP_KEY_ID: "${B2_APP_KEY_ID:?chave limitada ao bucket de homologação}"
+      B2_APP_KEY: "${B2_APP_KEY:?segredo restrito ao bucket}"
+    volumes:
+      - stalwart-config:/etc/stalwart
+      - stalwart-data:/var/lib/stalwart
+      - type: bind
+        source: "${HOSTEI_BLOB_KEY_FILE:?arquivo 0400, legível pelo uid 2000}"
+        target: /run/secrets/hostei-blob.key
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: 6g
+    cpus: 3.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  webmail:
+    image: "${HOSTEI_WEBMAIL_IMAGE:?imagem visual aprovada e fixada}"
+    pull_policy: never
+    ports:
+      - "127.0.0.1:13000:3000"
+    environment:
+      APP_NAME: Hostei Mail
+      APP_LOGO_LIGHT_URL: /branding/Hostei_Mark.svg
+      APP_LOGO_DARK_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_LIGHT_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_DARK_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_MAX_WIDTH: 200px
+      LOGIN_LOGO_MAX_HEIGHT: 60px
+      FAVICON_URL: /branding/Hostei_Icon_64.png
+      PWA_ICON_URL: /branding/Hostei_Icon_512.png
+      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/39c6c1204d2cf6759e6c2e3d19eb537df096ccf3
+      JMAP_SERVER_URL: "${HOSTEI_JMAP_URL:?URL HTTPS exclusiva do ambiente}"
+      STALWART_FEATURES: "true"
+      ALLOW_CUSTOM_JMAP_ENDPOINT: "false"
+      SESSION_SECRET: "${HOSTEI_SESSION_SECRET:?segredo aleatório exclusivo}"
+      SETTINGS_SYNC_ENABLED: "true"
+      BULWARK_TELEMETRY: "off"
+    volumes:
+      - webmail-data:/app/data
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+volumes:
+  stalwart-config:
+  stalwart-data:
+  webmail-data:

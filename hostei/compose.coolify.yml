@@ -1,0 +1,43 @@
+# Modelo de homologação para o Coolify. NÃO publicar antes do aceite.
+# Valores separados por instalação; nenhum segredo tem valor padrão.
+services:
+  stalwart:
+    image: "${HOSTEI_SERVER_IMAGE:?informe a imagem Community aprovada por digest}"
+    expose:
+      - "8080"
+    environment:
+      B2_APP_KEY_ID: "${B2_APP_KEY_ID:?chave restrita ao bucket da instalação}"
+      B2_APP_KEY: "${B2_APP_KEY:?segredo restrito ao bucket da instalação}"
+    volumes:
+      - stalwart-config:/etc/stalwart
+      - stalwart-data:/var/lib/stalwart
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  webmail:
+    image: "${HOSTEI_WEBMAIL_IMAGE:?informe a imagem Hostei Mail aprovada por digest}"
+    expose:
+      - "3000"
+    environment:
+      APP_NAME: Hostei Mail
+      JMAP_SERVER_URL: "${HOSTEI_JMAP_URL:?URL HTTPS exclusiva da instalação}"
+      STALWART_FEATURES: "true"
+      ALLOW_CUSTOM_JMAP_ENDPOINT: "false"
+      SESSION_SECRET: "${HOSTEI_SESSION_SECRET:?segredo aleatório exclusivo da instalação}"
+      SETTINGS_SYNC_ENABLED: "true"
+      BULWARK_TELEMETRY: "off"
+    volumes:
+      - webmail-data:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+volumes:
+  stalwart-config:
+  stalwart-data:
+  webmail-data:

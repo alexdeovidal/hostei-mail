@@ -9,6 +9,16 @@
 - **Busca/cache:** índice de texto em SSD persistente ou serviço de busca separado; cache em RAM e/ou Redis adequado. Medir volume de metadados, índice, memória, WAL e espaço temporário antes de escolher o tamanho da VPS. Não prometer máquina totalmente sem dados.
 - **DNS/reputação:** IP exclusivo para SMTP, portas suportadas, PTR/HELO, SPF/DKIM/DMARC, TLS, limites de envio e prevenção de abuso. Web e administração por HTTPS; portas de e-mail usam TLS próprio, não o proxy HTTP.
 
+## Modelo operacional de isolamento (decisão do projeto)
+
+- **Clientes externos:** uma VPS/instalação dedicada por empresa, com IP de saída próprio, banco de metadados, índice, fila, bucket B2 privado, credencial, chaves de criptografia e backup independentes. Domínios adicionais da mesma empresa podem ficar nessa instalação. Um incidente ou atualização de um cliente não deve afetar os demais.
+- **Operação interna:** uma instalação compartilhada exclusivamente para os domínios administrados pela própria operação, com contas, permissões e quotas separadas por domínio, limites de recurso e envio. Validar isolamento lógico no Community e não depender de recursos Enterprise sem licença.
+- **Plano de gestão centralizado:** o Coolify gerencia servidores e versões, mas não concentra mensagens ou bancos dos clientes. Cada instalação usa configuração própria injetada por segredo; o painel central recebe somente métricas operacionais necessárias (disponibilidade, latência, filas, consumo, versões, backups), sem acesso indiscriminado ao conteúdo.
+- **Identidade e experiência:** um mesmo produto e release versionada para todos, com configuração de domínio e marca, URLs de webmail e certificados por instalação. A instalação dedicada não exige fork separado do código.
+- **Rede e continuidade:** cada servidor de e-mail dedicado tem sua própria reputação SMTP; não usar um relay comum que compartilhe riscos entre clientes sem decisão explícita. Separar ambientes de homologação e produção, implantar atualizações gradualmente, permitir rollback compatível e recuperação independente.
+- **Provisionamento:** manter um modelo reutilizável de infraestrutura/Compose, inventário privado de instâncias, configuração parametrizada, testes de DNS e portas, backups e restauração por instalação. Nunca publicar credenciais, identificadores de clientes ou dados reais no repositório.
+- **Aceite:** testar que duas instalações de homologação não compartilham blobs, credenciais, filas nem dados; simular indisponibilidade de uma sem interromper a outra. Na instalação interna, testar a separação de contas por domínio. Validar recuperação independente a partir de backup antes da migração real.
+
 ## Requisitos do B2
 
 - Um bucket privado por instalação/cliente dedicado, com credencial restrita ao bucket, nunca credencial mestra. TLS válido; configurar endpoint regional e região corretos no `BlobStore` do tipo S3. O nome de usuário e a chave são fornecidos por variáveis seguras, sem aparecer em código, logs ou Git.
@@ -32,7 +42,7 @@ A release de referência do fork Stalwart é 1.3.2 (confirmar a última estável
 
 ## Evolução
 
-Começar com uma implantação dedicada e operacionalmente simples. Depois, padronizar a implantação por cliente, adicionar gerenciamento de quotas e métricas, automação de provisionamento, alertas de entrega, backups e suporte, e somente então replicação do banco, múltiplas regiões, failover e redundância de armazenamento. A interface pode evoluir independentemente do motor, mantendo o protocolo JMAP e as licenças originais.
+Começar com uma implantação dedicada e operacionalmente simples. Padronizar desde o início o modelo dedicado para clientes externos e compartilhado para domínios próprios; depois, adicionar gerenciamento de quotas e métricas, automação de provisionamento, alertas de entrega, backups e suporte, e somente então replicação do banco, múltiplas regiões, failover e redundância de armazenamento. A interface pode evoluir independentemente do motor, mantendo o protocolo JMAP e as licenças originais.
 
 ## Referências oficiais
 

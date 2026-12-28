@@ -37,8 +37,10 @@ jobs:
           persist-credentials: false
       - name: Validar scripts e compilar as fontes fixadas
         run: |
-          bash -n hostei/pilot/preflight.sh hostei/pilot/build-candidates.sh
-          python3 -m py_compile hostei/pilot/validate_config.py hostei/tests/encryption_smoke.py hostei/tests/s3_smoke.py
+          bash -n hostei/pilot/preflight.sh
+          bash -n hostei/pilot/build-candidates.sh
+          python3 -m py_compile hostei/pilot/validate_config.py hostei/pilot/render_blobstore.py hostei/tests/encryption_smoke.py hostei/tests/s3_smoke.py
+          python3 hostei/pilot/render_blobstore.py --bucket hostei-ci-only --region us-west-004 | python3 -m json.tool >/dev/null
           docker build -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server
           docker build --build-arg NEXT_PUBLIC_DEFAULT_LOCALE=pt --build-arg NEXT_PUBLIC_HOSTEI_VISUAL=1 --build-arg GIT_COMMIT=39c6c1204d2cf6759e6c2e3d19eb537df096ccf3 -t "$WEBMAIL_IMAGE" .hostei-visual-source
           docker image inspect "$STALWART_IMAGE" "$WEBMAIL_IMAGE" --format '{{.Id}}'

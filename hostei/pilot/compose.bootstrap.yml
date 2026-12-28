@@ -1,0 +1,6 @@
+# Somente primeiro bootstrap em loopback. Remover este overlay quando houver
+# administrador definitivo, senha forte e MFA configurados e testados.
+services:
+  stalwart:
+    environment:
+      STALWART_RECOVERY_ADMIN: "${HOSTEI_RECOVERY_ADMIN:?credencial temporária user:senha}"

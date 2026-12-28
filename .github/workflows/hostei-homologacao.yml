@@ -1,0 +1,92 @@
+name: Hostei Mail - homologação isolada
+on:
+  push:
+    branches: [hostei-homologacao]
+    paths:
+      - 'hostei/**'
+      - '.github/workflows/hostei-homologacao.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hostei-mail-homologacao
+  cancel-in-progress: true
+jobs:
+  homologacao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STALWART_IMAGE: hostei-stalwart:homologacao
+      CI: 'true'
+    steps:
+      - name: Checkout Hostei Mail
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout motor Community fixado
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alexdeovidal/hostei-mail-server
+          ref: 64f953dd8326d7115c891a177df47ca559603240
+          path: .hostei-server
+          persist-credentials: false
+      - name: Validar modelo Coolify e sintaxe do teste
+        run: |
+          python3 -m py_compile hostei/tests/s3_smoke.py
+          python3 -m json.tool hostei/blobstore.b2.example.json >/dev/null
+          HOSTEI_SERVER_IMAGE=hostei-stalwart:homologacao HOSTEI_WEBMAIL_IMAGE=hostei-webmail:homologacao HOSTEI_JMAP_URL=https://mail.example.org HOSTEI_SESSION_SECRET=ci-only-fictitious-session-secret-0123456789 B2_APP_KEY_ID=ci-only B2_APP_KEY=ci-only docker compose -f hostei/compose.coolify.yml config --quiet
+      - name: Compilar motor próprio sem Enterprise
+        run: |
+          docker build -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server
+          docker image inspect "$STALWART_IMAGE" --format '{{.Id}}'
+          mv .hostei-server "$RUNNER_TEMP/hostei-server-source"
+      - name: Compilar webmail próprio com fallback em português
+        run: |
+          docker build --build-arg NEXT_PUBLIC_DEFAULT_LOCALE=pt --build-arg GIT_COMMIT="$GITHUB_SHA" -t hostei-webmail:homologacao .
+          docker image inspect hostei-webmail:homologacao --format '{{.Id}}'
+      - name: Preparar Node para testes do upstream
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+      - name: Instalar dependências e validar traduções
+        run: |
+          npm ci
+          npm run test:translations
+      - name: Inicializar somente ambiente de testes
+        working-directory: integration
+        run: |
+          cp .env.example .env
+          bash stalwart/prepare-stalwart-cli.sh
+          docker compose --env-file .env up -d --build --wait --wait-timeout 300
+      - name: Validar imagem de produção do webmail (liveness)
+        run: |
+          docker run -d --name hostei-webmail-prod-test -p 127.0.0.1:13000:3000 -e 'APP_NAME=Hostei Mail' -e JMAP_SERVER_URL=http://localhost:8025 -e BULWARK_TELEMETRY=off hostei-webmail:homologacao
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:13000/api/health/live >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Preparar S3 simulado, sem credenciais reais
+        run: |
+          python3 -m venv /tmp/hostei-ci-venv
+          /tmp/hostei-ci-venv/bin/pip install boto3==1.40.70
+          docker run -d --name hostei-moto --network bulwark-integration_default -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          for i in $(seq 1 60); do
+            if curl -sSf http://127.0.0.1:5000/ >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Testar mensagens, anexos e armazenamento S3 simulado
+        run: /tmp/hostei-ci-venv/bin/python hostei/tests/s3_smoke.py
+      - name: Testes de ponta a ponta do Bulwark com motor próprio
+        run: bash integration/run-tests.sh
+      - name: Logs de diagnóstico (somente dados fictícios)
+        if: failure()
+        working-directory: integration
+        run: docker compose logs --no-color --tail=100
+      - name: Encerrar recursos descartáveis
+        if: always()
+        run: |
+          docker rm -f hostei-webmail-prod-test hostei-moto 2>/dev/null || true
+          docker compose -f integration/docker-compose.yml down --volumes || true

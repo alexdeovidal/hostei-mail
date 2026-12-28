@@ -5,6 +5,7 @@ on:
     paths:
       - 'hostei/pilot/**'
       - 'hostei/tests/encryption_smoke.py'
+      - 'scripts/hostei-package-candidate.sh'
       - '.github/workflows/hostei-pilot-staged.yml'
   workflow_dispatch:
 permissions:
@@ -37,12 +38,14 @@ jobs:
           persist-credentials: false
       - name: Validar scripts e compilar as fontes fixadas
         run: |
+          bash -n scripts/hostei-package-candidate.sh
+          set -euo pipefail
           bash -n hostei/pilot/preflight.sh
           bash -n hostei/pilot/build-candidates.sh
           python3 -m py_compile hostei/pilot/validate_config.py hostei/pilot/render_blobstore.py hostei/tests/encryption_smoke.py hostei/tests/s3_smoke.py
           python3 hostei/pilot/render_blobstore.py --bucket hostei-ci-only --region us-west-004 | python3 -m json.tool >/dev/null
-          docker build -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server
-          docker build --build-arg NEXT_PUBLIC_DEFAULT_LOCALE=pt --build-arg NEXT_PUBLIC_HOSTEI_VISUAL=1 --build-arg GIT_COMMIT=39c6c1204d2cf6759e6c2e3d19eb537df096ccf3 -t "$WEBMAIL_IMAGE" .hostei-visual-source
+          docker build --progress=plain -f .hostei-server/Dockerfile.hostei -t "$STALWART_IMAGE" .hostei-server 2>&1 | tee "$RUNNER_TEMP/hostei-motor-build.log"
+          docker build --progress=plain --build-arg NEXT_PUBLIC_DEFAULT_LOCALE=pt --build-arg NEXT_PUBLIC_HOSTEI_VISUAL=1 --build-arg GIT_COMMIT=39c6c1204d2cf6759e6c2e3d19eb537df096ccf3 -t "$WEBMAIL_IMAGE" .hostei-visual-source 2>&1 | tee "$RUNNER_TEMP/hostei-webmail-build.log"
           docker image inspect "$STALWART_IMAGE" "$WEBMAIL_IMAGE" --format '{{.Id}}'
           mv .hostei-server "$RUNNER_TEMP/hostei-server-source"
           mv .hostei-visual-source "$RUNNER_TEMP/hostei-visual-source"
@@ -107,6 +110,30 @@ jobs:
         run: |
           /tmp/hostei-ci-venv/bin/python hostei/tests/s3_smoke.py
           /tmp/hostei-ci-venv/bin/python hostei/tests/encryption_smoke.py
+      - name: Empacotar exatamente as imagens testadas e revisar inventário
+        run: bash scripts/hostei-package-candidate.sh "$RUNNER_TEMP/hostei-candidate"
+      - name: Artefato candidato temporário (não é publicação ou deploy)
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-pilot-amd64-candidate
+          path: ${{ runner.temp }}/hostei-candidate/
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Evidências pequenas para revisão independente
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-pilot-evidence
+          path: ${{ runner.temp }}/hostei-candidate/evidence/
+          retention-days: 2
+          compression-level: 6
+          if-no-files-found: error
+      - name: Identificar candidato e integridade de entrega
+        run: |
+          echo "Artifact id: ${{ steps.candidate.outputs.artifact-id }}"
+          echo "Artifact digest: ${{ steps.candidate.outputs.artifact-digest }}"
+          echo "Artifact URL: ${{ steps.candidate.outputs.artifact-url }}"
       - name: Diagnóstico fictício
         if: failure()
         working-directory: integration

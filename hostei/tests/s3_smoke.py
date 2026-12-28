@@ -75,7 +75,10 @@ def main():
               "allowInvalidCerts":False, "timeout":5000, "maxRetries":1}
     plan = {"@type":"update","object":"BlobStore","value":config}
     # Nomes/credenciais abaixo pertencem somente à instalação upstream de teste.
-    docker = ["docker", "exec", "-i", "-e", "STALWART_URL=http://127.0.0.1:8080",
+    # O usuário stalwart não possui HOME gravável; replicar o HOME=/tmp do
+    # entrypoint de integração para o cache do schema (docker exec não herda
+    # exports do processo PID 1). Não alterar usuário nem permissões do serviço.
+    docker = ["docker", "exec", "-i", "-e", "HOME=/tmp", "-e", "STALWART_URL=http://127.0.0.1:8080",
               "-e", "STALWART_USER=admin", "-e", "STALWART_PASSWORD=bootstrap-secret",
               "bulwark-it-stalwart"]
     subprocess.run(docker + ["sh","-c","cat > /tmp/hostei-s3-plan.ndjson && stalwart-cli apply --file /tmp/hostei-s3-plan.ndjson --quiet && rm /tmp/hostei-s3-plan.ndjson"],

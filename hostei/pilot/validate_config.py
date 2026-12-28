@@ -1,6 +1,5 @@
 """Validate the rendered private model; never emit its secrets."""
 import json
-import os
 from pathlib import Path
 import re
 import stat
@@ -44,9 +43,8 @@ def expected_id(name):
 for name,var in (("stalwart","HOSTEI_SERVER_IMAGE_ID"),("webmail","HOSTEI_WEBMAIL_IMAGE_ID")):
     actual=subprocess.check_output(["docker","image","inspect",services[name]["image"],"--format","{{.Id}}"],text=True).strip()
     assert actual==expected_id(var),"Imagem local não corresponde ao ID aprovado"
-if os.environ.get("HOSTEI_TEST_FIXTURE")!="1":
-    blob=Path(key["source"])
-    props=blob.stat()
-    assert stat.S_ISREG(props.st_mode) and not stat.S_ISLNK(blob.lstat().st_mode)
-    assert props.st_uid==2000 and stat.S_IMODE(props.st_mode)==0o400, "Chave deve ser 0400 e uid 2000"
+blob=Path(key["source"])
+props=blob.stat()
+assert stat.S_ISREG(props.st_mode) and not stat.S_ISLNK(blob.lstat().st_mode)
+assert props.st_uid==2000 and stat.S_IMODE(props.st_mode)==0o400, "Chave deve ser 0400 e uid 2000"
 print("OK: modelo privado, imagens locais e opções de segurança estruturais verificados.")

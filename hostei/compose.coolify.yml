@@ -23,6 +23,15 @@ services:
       - "3000"
     environment:
       APP_NAME: Hostei Mail
+      APP_LOGO_LIGHT_URL: /branding/Hostei_Icon_64.png
+      APP_LOGO_DARK_URL: /branding/Hostei_Icon_64.png
+      LOGIN_LOGO_LIGHT_URL: /branding/Hostei_Logo.png
+      LOGIN_LOGO_DARK_URL: /branding/Hostei_Logo_on_White.png
+      LOGIN_LOGO_MAX_WIDTH: 200px
+      LOGIN_LOGO_MAX_HEIGHT: 60px
+      FAVICON_URL: /branding/Hostei_Icon_64.png
+      PWA_ICON_URL: /branding/Hostei_Icon_512.png
+      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/hostei-visual
       JMAP_SERVER_URL: "${HOSTEI_JMAP_URL:?URL HTTPS exclusiva da instalação}"
       STALWART_FEATURES: "true"
       ALLOW_CUSTOM_JMAP_ENDPOINT: "false"

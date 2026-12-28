@@ -101,7 +101,7 @@ function staticFiles({ config, basePath, locales, defaultLocale, version, commit
     // The file form of /api/connector/capabilities - a static export has no
     // route handlers, and a connector probing this instance needs an answer.
     "connector.json": buildConnectorCapabilities({ appName: config.appName, basePath }),
-    "manifest.webmanifest": JSON.stringify(buildManifest({ appName: config.appName, basePath }), null, 2) + "\n",
+    "manifest.webmanifest": JSON.stringify(buildManifest({ appName: config.appName, basePath, hosteiVisual: config.faviconUrl === "/branding/Hostei_Icon_64.png" }), null, 2) + "\n",
     "index.html": buildRootRedirect({ basePath, locales, defaultLocale }),
     // Replaces Next's default not-found page: only this shim replays deep links
     // on hosts without rewrite rules (see buildNotFoundShim).

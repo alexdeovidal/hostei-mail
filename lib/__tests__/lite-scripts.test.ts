@@ -127,6 +127,16 @@ describe('lite build helpers', () => {
     expect(buildLiteConfig({ LITE_ALLOW_CUSTOM_ENDPOINT: 'false' }).allowCustomJmapEndpoint).toBe(false);
   });
 
+  it('includes the Hostei assets and source only in a Hostei visual build', () => {
+    const config = buildLiteConfig({ NEXT_PUBLIC_HOSTEI_VISUAL: '1', LITE_APP_NAME: 'Hostei Mail' });
+    expect(config.appLogoLightUrl).toBe('/branding/Hostei_Icon_64.png');
+    expect(config.loginLogoLightUrl).toBe('/branding/Hostei_Logo.png');
+    expect(config.sourceCodeUrl).toContain('/alexdeovidal/hostei-mail/tree/hostei-visual');
+    expect(buildLiteConfig({})).not.toHaveProperty('appLogoLightUrl');
+    const manifest = buildManifest({ appName: 'Hostei Mail', hosteiVisual: true, basePath: '/mail' });
+    expect(manifest.icons[0].src).toBe('/mail/branding/Hostei_Icon_192.png');
+  });
+
   it('hides the server field once a deployer fills in jmapServerUrl of the shipped config.json (#1087)', () => {
     const shipped = buildLiteConfig({});
     const edited = { ...shipped, jmapServerUrl: 'https://mail.example.com' };

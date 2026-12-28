@@ -10,17 +10,18 @@ import type { LoginParts } from "./login-actions";
 
 /** Demo-only mode: only a large demo login button. */
 export function DemoLoginPage({ page, actions }: LoginParts) {
-  const { appName, demoLoading, error, isLoading, loginLogoDarkUrl, loginLogoLightUrl, resolvedTheme, shakeError, t } = page;
+  const { appName, demoLoading, error, isLoading, loginLogoDarkUrl, loginLogoLightUrl, hasLogoSize, loginLogoStyle, resolvedTheme, shakeError, t } = page;
   const { handleDemoLogin } = actions;
   return (
     <LoginFrame size="wide" before=<LoginCornerControls page={page} /> footer={<LoginFooter page={page} />} footerNarrowOnly={!loginHasFooter(page)}>
       {/* Header with logo */}
       <div className="px-8 pt-12 pb-4 text-center">
-        <div className="inline-flex items-center justify-center w-20 h-20 mb-6">
+        <div className={cn("inline-flex items-center justify-center mb-6", !hasLogoSize && "w-20 h-20")}>
           <img
             src={withBasePath(resolvedTheme === 'dark' ? loginLogoDarkUrl : loginLogoLightUrl)}
             alt={appName}
-            className="max-w-20 max-h-20 object-contain"
+            className={cn("object-contain", !hasLogoSize && "max-w-20 max-h-20")}
+            style={loginLogoStyle}
           />
         </div>
         <h1 className="text-3xl font-bold text-foreground tracking-tight">

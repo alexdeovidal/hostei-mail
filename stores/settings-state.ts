@@ -723,7 +723,7 @@ export const DEFAULT_SETTINGS = {
   // Appearance
   fontSize: 'medium' as FontSize,
   density: 'regular' as Density,
-  interfaceLayout: 'default' as InterfaceLayout,
+  interfaceLayout: (process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'mountain-view' : 'default') as InterfaceLayout,
   mvInboxType: 'unread-first' as MvInboxType,
   mvUnreadSectionSize: UNREAD_SECTION_SIZE,
   mvUnreadSectionCollapsed: false,

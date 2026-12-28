@@ -163,8 +163,8 @@ async function liteMetadata(): Promise<Metadata> {
       telephone: false,
     },
     icons: {
-      icon: withBasePath("/branding/Bulwark_Favicon.svg"),
-      apple: withBasePath("/apple-touch-icon.png"),
+      icon: withBasePath(process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_64.png" : "/branding/Bulwark_Favicon.svg"),
+      apple: withBasePath(process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_192.png" : "/apple-touch-icon.png"),
     },
   };
 }
@@ -303,7 +303,7 @@ export default async function RootLayout({
   const appName = await brandedAppName();
 
   return (
-    <html lang={locale} dir={getLocaleDirection(locale)} {...backdropAttrs} suppressHydrationWarning>
+    <html lang={locale} dir={getLocaleDirection(locale)} data-hostei-visual={process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "" : undefined} {...backdropAttrs} suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

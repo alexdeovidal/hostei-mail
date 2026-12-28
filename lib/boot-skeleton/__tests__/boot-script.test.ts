@@ -106,6 +106,16 @@ describe('boot script: defaults', () => {
 });
 
 describe('boot script: layout settings', () => {
+  it('uses the Hostei preset on fresh storage and respects an explicit original layout', () => {
+    boot('/pt/mail/folder/inbox', { defaultInterfaceLayout: 'mountain-view' });
+    expect(html().getAttribute('data-interface-layout')).toBe('mountain-view');
+    expect(attr('mail-layout')).toBe('focus');
+    settings({ interfaceLayout: 'default', mailLayout: 'split' });
+    boot('/pt/mail/folder/inbox', { defaultInterfaceLayout: 'mountain-view' });
+    expect(html().getAttribute('data-interface-layout')).toBe('default');
+    expect(attr('mail-layout')).toBe('split');
+  });
+
   it('applies Mountain View, its density rhythm and forces the focus layout', () => {
     settings({ interfaceLayout: 'mountain-view', density: 'compact', mailLayout: 'split' });
     boot('/en/mail');

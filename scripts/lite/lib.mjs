@@ -247,6 +247,16 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
     // Written out so deployers find the switch (#903; lib/outgoing-hosts.ts).
     noThirdPartyTraffic: parseBool(env.LITE_NO_THIRD_PARTY_TRAFFIC, false, { name: "LITE_NO_THIRD_PARTY_TRAFFIC", unknown: true }),
     loginShowTotp: true,
+    ...(env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? {
+      appLogoLightUrl: "/branding/Hostei_Icon_64.png",
+      appLogoDarkUrl: "/branding/Hostei_Icon_64.png",
+      loginLogoLightUrl: "/branding/Hostei_Logo.png",
+      loginLogoDarkUrl: "/branding/Hostei_Logo_on_White.png",
+      loginLogoMaxWidth: "200px",
+      loginLogoMaxHeight: "60px",
+      faviconUrl: "/branding/Hostei_Icon_64.png",
+      sourceCodeUrl: "https://github.com/alexdeovidal/hostei-mail/tree/hostei-visual",
+    } : {}),
   };
 }
 
@@ -317,7 +327,7 @@ export function buildLitePolicy() {
   };
 }
 
-export function buildManifest({ appName, basePath = "" }) {
+export function buildManifest({ appName, basePath = "", hosteiVisual = false }) {
   const p = (path) => `${basePath}${path}`;
   return {
     name: appName,
@@ -329,10 +339,10 @@ export function buildManifest({ appName, basePath = "" }) {
     background_color: "#ffffff",
     theme_color: "#ffffff",
     icons: [
-      { src: p("/icon-192x192.png"), sizes: "192x192", type: "image/png" },
-      { src: p("/icon-512x512.png"), sizes: "512x512", type: "image/png" },
-      { src: p("/icon-maskable-light-192x192.png"), sizes: "192x192", type: "image/png", purpose: "maskable" },
-      { src: p("/icon-maskable-light-512x512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: p(hosteiVisual ? "/branding/Hostei_Icon_192.png" : "/icon-192x192.png"), sizes: "192x192", type: "image/png" },
+      { src: p(hosteiVisual ? "/branding/Hostei_Icon_512.png" : "/icon-512x512.png"), sizes: "512x512", type: "image/png" },
+      { src: p(hosteiVisual ? "/branding/Hostei_Icon_192.png" : "/icon-maskable-light-192x192.png"), sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: p(hosteiVisual ? "/branding/Hostei_Icon_512.png" : "/icon-maskable-light-512x512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }

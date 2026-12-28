@@ -34,6 +34,7 @@ export interface BootLayoutConfig {
   lite: boolean;
   liteMount: string;
   pendingKey: string;
+  defaultInterfaceLayout?: "default" | "mountain-view";
   density: Record<string, Record<string, string>>;
   mvDensity: Record<string, Record<string, string>>;
   legacyTabs: Record<string, string>;
@@ -58,6 +59,7 @@ export function bootConfig(): BootLayoutConfig {
     lite: IS_LITE,
     liteMount: LITE_MOUNT_GLOBAL,
     pendingKey: LITE_PENDING_PATH_KEY,
+    defaultInterfaceLayout: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "mountain-view" : "default",
     density: DEFAULT_DENSITY,
     mvDensity: MOUNTAIN_VIEW_DENSITY,
     legacyTabs: LEGACY_TAB_MAP,
@@ -167,7 +169,8 @@ export function applyBootLayout(root: HTMLElement, c: BootLayoutConfig, widthOf:
   // What the active theme lays over them (stores/settings-layer.ts).
   var over = desktop ? parse(readLocal(c.layoutKey)) : null;
   if (over) for (var name in over) s[name] = over[name];
-  var layout = s.interfaceLayout === 'mountain-view' ? 'mountain-view' : 'default';
+  var layout = s.interfaceLayout === 'mountain-view' || s.interfaceLayout === 'default'
+    ? s.interfaceLayout : c.defaultInterfaceLayout === 'mountain-view' ? 'mountain-view' : 'default';
   // The same attribute and variables applyInterfaceLayout/applyDensity write
   // once JS runs (stores/settings-dom.ts), set before the first paint.
   root.setAttribute('data-interface-layout', layout);

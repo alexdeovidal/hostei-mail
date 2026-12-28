@@ -20,3 +20,11 @@ Branch isolada `hostei-visual`, criada sobre a homologação integrada. Não alt
 ## Validação
 
 A validação do preset inclui testes de config Lite, boot e componentes, exportação estática e navegação fictícia desktop/mobile. A homologação integrada anterior permanece documentada separadamente; o teste visual não constitui teste de produção, backup real ou migração TransHenry.
+
+
+### Resultado em 28/12/2026
+
+- Testes focados de layout, boot e configuração Lite: 170 aprovados na execução inicial. A suíte de boot passou 108/108 após adicionar teste do preset para armazenamento vazio e para preferência explícita anterior; 347/347 testes de tradução também aprovados.
+- Compilação Lite oficial: TypeScript e exportação de 38 páginas (pt/en), verificador de 62 referências API documentadas e 35 páginas com CSP aprovados. A tentativa inicial foi interrompida sem código de saída; a segunda compilação foi concluída fora do tmpfs. Fonte da compilação: árvore `19a8dd8a596de3c8ff9c12afb6986b7151d807ba`, verificada como idêntica no Git remoto (commit `7d75b073c2ba80ea06982055da2e3ee4bec230a1`).
+- Nova demonstração estática publicada em Site **privado separado** da demonstração anterior; status da implantação confirmado e tela de login ChatGPT observada no navegador sem sessão autenticada. URL de acesso entregue diretamente ao titular. Configuração confirmada: `demoMode=true`, `noThirdPartyTraffic=true`, `allowCustomJmapEndpoint=false`, `rememberMeEnabled=false`, sem destino JMAP. Nenhuma mensagem ou credencial real.
+- O daemon de prévias locais já atendia a sessão de QA anterior. Para preservá-la, não foi interrompido. Não houve validação visual interativa desktop/mobile ou captura da nova interface dentro da sessão autenticada. Verificar essa navegação com o titular antes de promoção; a primeira demonstração continua intacta. Não houve deploy em produção.

@@ -14,3 +14,22 @@ jobs:
         run: python3 -m py_compile hostei/production/backup_schema2_prototype.py hostei/production/test_backup_schema2_prototype.py
       - name: Synthetic version-pinned, retention, CMS, sharding and streaming tests
         run: python3 hostei/production/test_backup_schema2_prototype.py
+  s3_adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Synthetic S3 version/retention roles and Stubber
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/hmail-schema2-s3-venv
+          /tmp/hmail-schema2-s3-venv/bin/pip install boto3==1.40.70
+          docker run -d --name hmail-schema2-s3-fixture -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          trap 'docker rm -f hmail-schema2-s3-fixture >/dev/null 2>&1 || true' EXIT
+          for n in {1..40}; do
+            if curl -fsS http://127.0.0.1:5000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5000/ >/dev/null
+          /tmp/hmail-schema2-s3-venv/bin/python hostei/production/test_schema2_s3_adapter.py

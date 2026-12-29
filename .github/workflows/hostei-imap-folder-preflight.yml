@@ -1,0 +1,18 @@
+name: Hostei synthetic folder fidelity preflight
+on:
+  push:
+    branches: [hostei-imap-folder-preflight]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Synthetic folder preflight only (no live endpoints)
+        run: |
+          set -euo pipefail
+          cd hostei/migration
+          python3 -m py_compile folder_fidelity_plan.py test_folder_fidelity_plan.py
+          python3 -m unittest -v test_folder_fidelity_plan.py

@@ -7,7 +7,7 @@ from envelope_job import private_read
 from source_stream_contract import require
 from autonomous_b2_monitor_lab import Monitor
 
-def config(path,expected_sha):
+def config(path,expected_sha,owner_uid=0):
     require(re.fullmatch(r"[0-9a-f]{64}",expected_sha),"monitor config pin")
     raw=private_read(path,8192);require(hashlib.sha256(raw).hexdigest()==expected_sha,"monitor config changed")
     c=json.loads(raw);require(set(c)=={"windowId","deadlineNs","endpoint","region","bucket","prefix","readerFile","statusDirectory","intervalSeconds"},"monitor config shape")
@@ -17,7 +17,7 @@ def config(path,expected_sha):
     require(type(c["intervalSeconds"]) in (float,int) and 0.25<=c["intervalSeconds"]<=2,"bounded monitor cadence")
     for k in ("readerFile","statusDirectory"):
         q=pathlib.Path(c[k]);require(q.is_absolute() and q.resolve()==q,"protected path")
-    st=pathlib.Path(c["statusDirectory"]).stat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022,"root-only status writer")
+    st=pathlib.Path(c["statusDirectory"]).stat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==owner_uid and not st.st_mode&0o022,"root-only status writer")
     return c
 
 def run(path,expected_sha):

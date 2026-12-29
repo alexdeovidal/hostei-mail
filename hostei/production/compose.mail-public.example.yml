@@ -1,0 +1,9 @@
+# DO NOT apply until approved domain-specific DNS/TLS/firewall/queue gates.
+# No public HTTP/JMAP/admin port; HTTPS reverse proxy must be separately configured.
+services:
+  stalwart:
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+      - "993:993"

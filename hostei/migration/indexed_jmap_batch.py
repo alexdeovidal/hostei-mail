@@ -4,11 +4,13 @@ and one Email/get cover up to 16 records. Readback wire hashes remain per messag
 Pending receipts never auto-retry; partial imports are individually journaled.
 """
 import json,os,time
+from concurrent.futures import ThreadPoolExecutor
 from source_stream_contract import open_path,require
 from indexed_jmap_runner import keywords,stamp,upload
 MAX_ITEMS=16
 MAX_BYTES=128*1024*1024
-def batch_new(db,source,ids,client,boxids,custom):
+def batch_new(db,source,ids,client,boxids,custom,workers=1):
+    require(type(workers)==int and 1<=workers<=4,"worker bounds")
     require(1<=len(ids)<=MAX_ITEMS and len(set(ids))==len(ids),"batch bounds")
     entries=[];total=0
     for i,rid in enumerate(ids):
@@ -24,10 +26,17 @@ def batch_new(db,source,ids,client,boxids,custom):
     with db:
         for cid,row,account,kw,box in entries:
             db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",(account,row[1],row[2],None,row[4],row[5],None,json.dumps(kw,sort_keys=True),"pending"))
-    for cid,row,account,kw,box in entries:
+    def upload_one(entry):
+        cid,row,account,kw,box=entry
         with open_path(source.root,row[0]) as f:blob,sha=upload(client,f,row)
-        with db: db.execute("UPDATE receipts SET sha=? WHERE account=? AND logical_folder=? AND source_key=?",(sha,account,row[1],row[2]))
-        req[cid]={"blobId":blob,"mailboxIds":{box:True},"keywords":kw,"receivedAt":stamp(row[5])}
+        return blob,sha
+    # Worker threads only stream their own file/socket. All durable SQLite
+    # writes and the single import call stay on the owner thread.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for entry,result in zip(entries,pool.map(upload_one,entries)):
+            cid,row,account,kw,box=entry;blob,sha=result
+            with db: db.execute("UPDATE receipts SET sha=? WHERE account=? AND logical_folder=? AND source_key=?",(sha,account,row[1],row[2]))
+            req[cid]={"blobId":blob,"mailboxIds":{box:True},"keywords":kw,"receivedAt":stamp(row[5])}
     answer=client.call("Email/import",{"emails":req})
     created=answer.get("created") or {}
     # Commit all returned destination IDs even when partial, before failing.
@@ -40,13 +49,17 @@ def batch_new(db,source,ids,client,boxids,custom):
     answer=client.call("Email/get",{"ids":mids,"properties":["id","blobId","mailboxIds","keywords","receivedAt","size"]})
     found={x["id"]:x for x in answer["list"]}
     require(len(found)==len(mids) and set(found)==set(mids) and not answer.get("notFound"),"missing readback metadata")
-    for cid,row,account,kw,box in entries:
-        mid=created[cid]["id"];e=found[mid]
+    def verify_one(entry):
+        cid,row,account,kw,box=entry;mid=created[cid]["id"];e=found[mid]
         actual={k.lower():v for k,v in e["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
         require(e["mailboxIds"]=={box:True} and actual==kw and e["receivedAt"]==stamp(row[5]),"metadata mismatch")
         url=client.session["downloadUrl"].replace("{accountId}",client.aid).replace("{blobId}",e["blobId"]).replace("{name}","message.eml").replace("{type}","message%2Frfc822")
         n,h=client.digest_download(url)
-        expected=db.execute("SELECT sha FROM receipts WHERE account=? AND logical_folder=? AND source_key=?",(account,row[1],row[2])).fetchone()[0]
-        require(n==row[4] and h==expected,"wire digest mismatch")
-        with db:db.execute("UPDATE receipts SET state='verified' WHERE account=? AND logical_folder=? AND source_key=?",(account,row[1],row[2]))
+        return n,h
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for entry,result in zip(entries,pool.map(verify_one,entries)):
+            cid,row,account,kw,box=entry;n,h=result
+            expected=db.execute("SELECT sha FROM receipts WHERE account=? AND logical_folder=? AND source_key=?",(account,row[1],row[2])).fetchone()[0]
+            require(n==row[4] and h==expected,"wire digest mismatch")
+            with db:db.execute("UPDATE receipts SET state='verified' WHERE account=? AND logical_folder=? AND source_key=?",(account,row[1],row[2]))
     return len(ids),total

@@ -248,7 +248,7 @@ def main():
                 time.sleep(16)
                 fault=alice.mailbox("Synthetic stale storage status")
                 check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"stale storage status not sticky")
-                check(envelope([(900003,data)],box=fault)[0]==403,"APPEND admitted after stale status")
+                check(envelope([(900003,b"Subject: stopped\r\n\r\nfixture")],box=fault)[0]==403,"APPEND admitted after stale status")
                 check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==0,"stale storage admitted APPEND")
                 print("PASS real gateway closed admission on stale independent storage monitor; no APPEND",flush=True)
             else:
@@ -289,7 +289,7 @@ finally:i.logout();db.close()
 
                 if guarded:
                     check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"ambiguous storage reservation did not latch")
-                    check(envelope([(900003,data)],box=fault)[0]==403,"new APPEND admitted after ambiguous receipt")
+                    check(envelope([(900003,b"Subject: stopped\r\n\r\nfixture")],box=fault)[0]==403,"new APPEND admitted after ambiguous receipt")
                     check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"ambiguous replay duplicate")
                     print("PASS real gateway sticky storage stop after ambiguous durable receipt; no duplicate or further APPEND",flush=True)
                 else:
@@ -367,7 +367,7 @@ time.sleep(7)
                             stopped=True;break
                         time.sleep(.5)
                     check(stopped,"sticky gateway cgroup stop not observed")
-                    check(envelope([(900003,data)],box=fault)[0]==403,"new envelope admitted after memory stop")
+                    check(envelope([(900003,b"Subject: stopped\r\n\r\nfixture")],box=fault)[0]==403,"new envelope admitted after memory stop")
                     check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"new message after STOP")
                 finally:
                     _,err=pressure.communicate(timeout=20)

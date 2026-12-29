@@ -22,3 +22,6 @@ A primeira auditoria exata bloqueou 4 críticos, dois em perl-base e dois nas bi
 
 ### Gate scanner – Debian12 Bookworm em vez de Debian13 Trixie
 A auditoria exata da base Debian13 bloqueou CVE-2026-19445 em quatro pacotes CPython3.13 Debian 3.13.5-2+deb13u5. Não liberar. O [rastreador oficial Debian](https://security-tracker.debian.org/tracker/CVE-2026-19445) confirma Trixie vulnerável e Bookworm 3.11.2-6+deb12u9 corrigido. Novo candidato usa distroless Python Debian12 assinado, builder 3.11-slim-bookworm compatível, mesma biblioteca atual e autenticação. Repetir scan sem excluir CVE por uso específico e manter mesma política de release.
+
+### Gate scanner – tentativa Alpine
+Bookworm distroless base ainda utilizava pacotes desatualizados libpython u6 e outras bibliotecas (7 críticos, fixáveis High). Não liberar. Novo candidato Python oficial Alpine minimal em digest fixado pelo CI, CPython >=3.13.16, atualização de pacotes do sistema dentro da construção isolada e somente wheels binários atuais. Não instalar pacote no servidor live. Metadados APK mantidos para scanner. Sem Perl/apt/curl e sem bash/dash; BusyBox inerente à base, runtime sem root, sem privilégio, read-only e bind local. Mesmos gates de autenticação e scanner sem suprimir CVEs.

@@ -1,14 +1,10 @@
-ARG PY_BUILD
 ARG PY_RUNTIME
-FROM ${PY_BUILD} AS build
-WORKDIR /build
-COPY hostei/production/hmail-admin-requirements.txt /build/requirements.txt
-RUN python -m pip install --no-cache-dir --only-binary=:all: --target /vendor -r requirements.txt
 FROM ${PY_RUNTIME}
 WORKDIR /app
-COPY --from=build /vendor /vendor
+COPY hostei/production/hmail-admin-requirements.txt /app/requirements.txt
+RUN apk upgrade --no-cache && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt && adduser -D -H -u 2000 hmail
 COPY hostei/production/hmail_admin_canary.py /app/
 USER 2000:2000
-ENV PYTHONPATH=/vendor:/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 EXPOSE 8080
-ENTRYPOINT ["/usr/bin/python3","-m","gunicorn","--no-control-socket","--workers","2","--threads","2","--bind","0.0.0.0:8080","--timeout","15","hmail_admin_canary:factory()"]
+ENTRYPOINT ["/usr/local/bin/python3","-m","gunicorn","--no-control-socket","--workers","2","--threads","2","--bind","0.0.0.0:8080","--timeout","15","hmail_admin_canary:factory()"]

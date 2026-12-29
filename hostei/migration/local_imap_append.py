@@ -59,6 +59,12 @@ class PinnedImap(imaplib.IMAP4_SSL):
         if isinstance(data,BoundedLiteral):
             for b in data.chunks():super().send(b)
         else:super().send(data)
+_profile=None
+def configure_profile(cfg):
+    global _profile
+    require(_profile is None and cfg.get('protocol_version')==2 and cfg.get('append_workers') in (4,8))
+    require(type(cfg.get('rate_budget'))==int and 1<=cfg['rate_budget']<=1500)
+    _profile=dict(cfg)
 _rate_lock=threading.Lock()
 _rate_windows={}
 def fixture_rate_wait(aid,expires,cost=1):
@@ -72,7 +78,7 @@ def fixture_rate_wait(aid,expires,cost=1):
         with _rate_lock:
             q=_rate_windows.setdefault(aid,collections.deque())
             while q and q[0]<=now-60:q.popleft()
-            if len(q)+cost<=1500:
+            if len(q)+cost<=(_profile['rate_budget'] if _profile is not None else 1500):
                 q.extend([now]*cost);return
             wait=max(.05,q[0]+60-now+.05)
         require(time.time()+wait+10<expires)
@@ -176,6 +182,7 @@ def fixture_tuning():
 def fixture_workers(cfg):
     # Experimental tuning ONLY for synthetic container; production stays four.
     import os
+    if _profile is not None:return _profile["append_workers"]
     if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
         value=int(os.getenv("HOSTEI_FIXTURE_WORKERS","4"))
         require(value in (4,8));return value
@@ -208,7 +215,7 @@ def match_created(client,entries,ids):
 
 def fixture_uidreadback():
     import os
-    return os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and os.getenv("HOSTEI_FIXTURE_UIDREADBACK")=="true"
+    return _profile is not None or (os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and os.getenv("HOSTEI_FIXTURE_UIDREADBACK")=="true")
 def stable_receipt(account,mailbox,uidv,uid):
     import json
     return "imap_"+hashlib.sha256(json.dumps([account,mailbox,uidv,uid],separators=(",",":")).encode()).hexdigest()
@@ -225,14 +232,14 @@ def verify_uids(i,path,records,refresh=True):
     if getattr(i,"_fixture_selected",None)!=(path,uidv):
         fixture_rate_wait(i._fixture_aid,i._fixture_expires)
         t,answer=i.select(i._quote(path),readonly=True)
-        if t!="OK":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
+        if t!="OK" and os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
         require(t=="OK")
         values=i.response("UIDVALIDITY")[1]
         require(len(values)==1 and values[0]==uidv.encode())
         i._fixture_selected=(path,uidv)
     fixture_rate_wait(i._fixture_aid,i._fixture_expires)
     t,rows=i.uid("FETCH",",".join(expected),"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")
-    if t!="OK":print("SYNTHETIC_FETCH_FAILURE",t,flush=True)
+    if t!="OK" and os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_FETCH_FAILURE",t,flush=True)
     require(t=="OK")
     literals=[]
     for row in rows:

@@ -52,6 +52,14 @@ def main():
     lanes=[Lane("a",100),Lane("a",100)]
     out=run([lambda:lanes[0],lambda:lanes[1]],cleanup=cleanup)
     assert out["verified"]==0 and out["status"]=="RECONCILE_PENDING" and all(l.closed for l in lanes)
+    # Graceful stop at the wave boundary: both in-flight lanes must finish,
+    # counts reconciled, no next reservation or append.
+    lanes=[Lane("a",100),Lane("b",100)]
+    out=run([lambda:lanes[0],lambda:lanes[1]],cleanup=cleanup,stop_requested=lambda:sum(l.cursor for l in lanes)>=64)
+    assert out["status"]=="STOP_REQUESTED" and out["verified"]==64 and out["waves"]==1 and all(l.closed and len(l.plans)==1 for l in lanes)
+    lanes=[Lane("a",100),Lane("b",100)]
+    out=run([lambda:lanes[0],lambda:lanes[1]],cleanup=cleanup,stop_requested=lambda:True)
+    assert out["status"]=="STOP_REQUESTED" and out["verified"]==0 and all(l.closed and not l.plans for l in lanes)
     # Source planner: oversize/solo/deleted/empty counted by class; small pilot
     # cannot skip an ordinary 20MiB record just because pilot bytes exhausted.
     class Source:

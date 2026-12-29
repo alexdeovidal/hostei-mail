@@ -176,7 +176,7 @@ def main():
     # (or {CRYPT}$6$...), not the Dovecot-specific scheme wrapper. Strip
     # ONLY that exact marker, preserving salt and digest verbatim.
     target_hash=hash_value.removeprefix("{SHA512-CRYPT}")
-    assert target_hash.startswith("$6$")
+    assert re.fullmatch(r"\$6\$(?:rounds=[0-9]+\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}",target_hash), "Synthetic hash is not canonical SHA512 crypt"
     provision_destination(target_hash)
     # Refresh synthetic server caches and ensure final bootstrap finished.
     call("docker","restart","hostei-migration-dest")

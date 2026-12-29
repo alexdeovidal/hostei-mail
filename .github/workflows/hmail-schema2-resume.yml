@@ -14,3 +14,5 @@ jobs:
         run: python3 -m py_compile hostei/production/backup_schema2_prototype.py hostei/production/schema2_resume_journal.py hostei/production/test_schema2_resume_journal.py
       - name: Synthetic resume tests plus original schema2 fixture
         run: python3 hostei/production/test_schema2_resume_journal.py
+      - name: Dry-run capacity, time and cost sensitivity
+        run: python3 hostei/production/test_schema2_capacity.py

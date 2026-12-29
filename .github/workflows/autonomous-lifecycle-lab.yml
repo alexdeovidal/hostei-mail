@@ -8,6 +8,8 @@ on:
       - 'hostei/migration/autonomous_manifest_lab.py'
       - 'hostei/migration/test_autonomous_manifest_lab.py'
       - 'hostei/migration/autonomous_systemd_fixture.py'
+      - 'hostei/migration/autonomous_b2_monitor_lab.py'
+      - 'hostei/migration/test_autonomous_b2_monitor_lab.py'
       - '.github/workflows/autonomous-lifecycle-lab.yml'
 permissions:
   contents: read
@@ -21,9 +23,9 @@ jobs:
           persist-credentials: false
       - name: Verify lifecycle contract without network or credentials
         run: |
-          python3 -m compileall -q hostei/migration/autonomous_lifecycle_lab.py hostei/migration/test_autonomous_lifecycle_lab.py hostei/migration/autonomous_manifest_lab.py hostei/migration/test_autonomous_manifest_lab.py
+          python3 -m compileall -q hostei/migration/autonomous_lifecycle_lab.py hostei/migration/test_autonomous_lifecycle_lab.py hostei/migration/autonomous_manifest_lab.py hostei/migration/test_autonomous_manifest_lab.py hostei/migration/autonomous_b2_monitor_lab.py hostei/migration/test_autonomous_b2_monitor_lab.py
           cd hostei/migration
-          python3 -m unittest -v test_autonomous_lifecycle_lab test_autonomous_manifest_lab
+          python3 -m unittest -v test_autonomous_lifecycle_lab test_autonomous_manifest_lab test_autonomous_b2_monitor_lab
       - name: Prove detached worker and independent expiry callback (synthetic only)
         run: |
           set -euo pipefail

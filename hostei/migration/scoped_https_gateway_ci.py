@@ -416,6 +416,10 @@ time.sleep(7)
                     check(subprocess.check_output(["sudo","-n","systemctl","show",timer_unit+".service","-p",prop,"--value"],text=True).strip()==val,"timer service result")
                 proof=json.loads((timer_root/"receipt.json").read_text())
                 check(proof=={"windowId":"synthetic-storage-ambiguous","revoked":2,"readbackNotFound":2,"originalLoginUnchanged":True,"finishedNs":proof["finishedNs"]} and before_timer<proof["finishedNs"]<=time.time_ns(),"exact callback receipt")
+                journal=subprocess.check_output(["sudo","-n","journalctl","-u",timer_unit+".service","--no-pager","-o","cat"],text=True)
+                safe=[line for line in journal.splitlines() if line.startswith(("SYNTHETIC_REVOKE_SCOPE ","SYNTHETIC_APIKEY_GET_BEFORE ","SYNTHETIC_APIKEY_GET_AFTER "))]
+                check(len(safe)==5,"aggregate API readback journal")
+                for line in safe:print(line,flush=True)
                 print("PASS independent real synthetic systemd timer revoke; two exact ID-only notFound readbacks, no restart, original login unchanged",flush=True)
             else:
                 out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})

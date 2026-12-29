@@ -63,7 +63,7 @@ def main():
             db.commit()
             ids=[x[0] for x in db.execute("SELECT rowid FROM source_index WHERE logical_folder=? AND message_key LIKE 'bulk%' ORDER BY rowid",(account,))]
             check(len(ids)==12,"bulk fixture count")
-            n,sz=batch_new(journal,s,ids,client,boxes,{})
+            n,sz=batch_new(journal,s,ids,client,boxes,{},workers=4)
             check(n==12 and sz==12*len(raw),"bulk verification")
             expected={x[0] for x in journal.execute("SELECT destination_id FROM receipts WHERE account=? AND state='verified'",(account,))}
             rows=client.call("Email/query",{"filter":{"inMailbox":boxes[account]}})["ids"]
@@ -72,5 +72,5 @@ def main():
             except Exception:pass
             else:raise RuntimeError("bulk repeat was not rejected")
             check(set(client.call("Email/query",{"filter":{"inMailbox":boxes[account]}})["ids"])==expected,"bulk repeat changed IDs")
-        print("PASS indexed runner: exact MIME, flags, repeat, delta, no duplicate records, multi-import 12x2 verified.")
+        print("PASS indexed runner: exact MIME, flags, repeat, delta, no duplicate records, multi-import 12x2 verified with four workers.")
 if __name__=="__main__":main()

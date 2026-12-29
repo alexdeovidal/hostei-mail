@@ -1,0 +1,39 @@
+name: Hmail Admin residual scanner findings
+on:
+  push:
+    branches: [hmail-backup-schema2-resume]
+    paths:
+      - '.github/workflows/hmail-admin-scan-residual.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  residual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18147800868
+          run-id: 52527913161
+          repository: alexdeovidal/hostei-mail
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/scan-exact
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Display residuals from immutable audit
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          z=$(find scan-exact -type f -name '*.zip' -print -quit)
+          printf '%s  %s\n' 39d580d16904b2864ef4a0e068a1dad17505fe951599988ef765de1201fc8a41 "$z" | sha256sum -c - || exit 1
+          python3 - "$z" <<'PY'
+          import sys,zipfile,json
+          z=zipfile.ZipFile(sys.argv[1])
+          p=[n for n in z.namelist() if n.endswith("GRYPE.json")];assert len(p)==1
+          d=json.loads(z.read(p[0]))
+          for m in d["matches"]:
+            v=m["vulnerability"]
+            if v["severity"]=="High":
+              print(json.dumps({"id":v["id"],"name":m["artifact"]["name"],"version":m["artifact"]["version"],"fix":v.get("fix",{}),"description":v.get("description",""),"dataSource":v.get("dataSource","")}))
+          PY

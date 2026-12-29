@@ -1,0 +1,111 @@
+"""Local IMAP APPEND transport for a temporary authenticated migration envelope.
+Synthetic CI only until verified and approved. Never opens public IMAP or uses master
+credentials. A single account token authenticates both JMAP readback and IMAP TLS.
+"""
+import base64,datetime,imaplib,socket,ssl,re,time,hashlib
+def require(v):
+    if not v:raise ValueError("local IMAP migration rejected")
+def modified_utf7(name):
+    # RFC3501 modified UTF-7, independent of process locale.
+    result=[];buf=[]
+    def flush():
+        if buf:
+            result.append("&"+base64.b64encode("".join(buf).encode("utf-16be")).decode().rstrip("=").replace("/",",")+"-");buf.clear()
+    for ch in name:
+        if 0x20<=ord(ch)<=0x7e:
+            flush();result.append("&-" if ch=="&" else ch)
+        else:buf.append(ch)
+    flush();return "".join(result)
+def mailbox_paths(mailboxes):
+    rows={e["id"]:e for e in mailboxes}
+    require(len(rows)==len(mailboxes));out={}
+    def path(k,seen):
+        require(k in rows and k not in seen and len(seen)<128)
+        e=rows[k];name=e["name"];require(type(name)==str and name and "/" not in name and not any(ord(x)<32 or ord(x)==127 for x in name))
+        root="INBOX" if e.get("role")=="inbox" and e.get("parentId") is None else name
+        return (path(e["parentId"],seen|{k})+"/" if e.get("parentId") else "")+root
+    for k in rows:out[k]=modified_utf7(path(k,set()))
+    require(len(set(out.values()))==len(out));return out
+def flags(keywords):
+    mapping={"$seen":"\\Seen","$answered":"\\Answered","$flagged":"\\Flagged","$draft":"\\Draft"}
+    f=[]
+    for k,v in keywords.items():
+        require(v is True and len(k)<=128)
+        if k in mapping:f.append(mapping[k])
+        else:
+            require(k.isascii() and re.fullmatch(r"[A-Za-z0-9_.$+&!#^~-]+",k) is not None and k not in ("$hasattachment","$hasnoattachment"))
+            f.append(k)
+    return "("+" ".join(f)+")"
+def internaldate(dt):
+    d=datetime.datetime.strptime(dt,"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return '"%02d-%s-%04d %02d:%02d:%02d +0000"'%(d.day,("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")[d.month-1],d.year,d.hour,d.minute,d.second)
+class BoundedLiteral:
+    def __init__(self,data):self.data=data;self.n=0
+    def __len__(self):return len(self.data)
+    def chunks(self):
+        while self.n<len(self.data):
+            b=memoryview(self.data)[self.n:self.n+1024*1024];self.n+=len(b);yield b
+class PinnedImap(imaplib.IMAP4_SSL):
+    def __init__(self,host,peer,port,context):
+        self.peer=peer;super().__init__(host,port,ssl_context=context,timeout=90)
+    def _create_socket(self,timeout):
+        sock=socket.create_connection((self.peer,self.port),timeout)
+        try:return self.ssl_context.wrap_socket(sock,server_hostname=self.host)
+        except BaseException:sock.close();raise
+    def send(self,data):
+        if isinstance(data,BoundedLiteral):
+            for b in data.chunks():super().send(b)
+        else:super().send(data)
+def connect(client,cfg):
+    auth=client.auth;require(auth.startswith("Bearer API_"))
+    name=cfg["account_usernames"][client.aid];require(re.fullmatch(r"[A-Za-z0-9_.+@-]+",name) is not None and "@" in name)
+    ctx=ssl.create_default_context(cafile="/run/migration/imap-ca.pem")
+    ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    require(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
+    i=PinnedImap(cfg["imap_host"],cfg["backend_ip"],cfg["imap_port"],ctx)
+    try:
+        require("AUTH=XOAUTH2" in i.capabilities)
+        require(i.authenticate("XOAUTH2",lambda _:("user="+name+"\x01auth=Bearer "+auth[7:]+"\x01\x01").encode())[0]=="OK")
+        # Delimiter is established by server; no guessing alternate paths.
+        t,rows=i.list('""','""');require(t=="OK" and len(rows)==1 and re.search(rb'\) "/" ',rows[0]))
+        return i
+    except BaseException:
+        try:i.logout()
+        except Exception:pass
+        raise
+def append(i,path,e,data):
+    require(0<len(data)<=50_000_000)
+    lit=BoundedLiteral(data);i.literal=lit
+    t,_=i._simple_command("APPEND",i._quote(path),flags(e["keywords"]),internaldate(e["receivedAt"]))
+    # Intentionally bypass IMAP4.append's newline conversion, not server checks.
+    require(t=="OK" and lit.n==len(data))
+    val=i.response("APPENDUID")[1];require(len(val)==1 and val[0] is not None)
+    m=re.fullmatch(rb"(\d+) (\d+)",val[0]);require(m is not None)
+    return m.group(1).decode(),m.group(2).decode()
+def state(client):
+    return client.call("Email/get",{"ids":[],"properties":["id"]})["state"]
+def created(client,before,n):
+    result=client.call("Email/changes",{"sinceState":before,"maxChanges":max(16,n*2)})
+    require(not result.get("hasMoreChanges") and not result.get("destroyed") and len(result["created"])==n and len(set(result["created"]))==n)
+    return result["created"]
+def match_created(client,entries,ids):
+    # Create a multiset of exact wire hash, semantic metadata, and distinct ID.
+    # Identical MIME copies remain distinct; select deterministic IDs only within
+    # fully identical metadata/hash buckets. No relying on UID/JMAP ID arithmetic.
+    result=client.call("Email/get",{"ids":ids,"properties":["id","blobId","mailboxIds","keywords","receivedAt","size"]})
+    require(not result.get("notFound") and len(result["list"])==len(ids))
+    from collections import defaultdict
+    found=defaultdict(list)
+    def sig(size,sha,box,kw,date):
+        return (size,sha,box,tuple(sorted(kw.items())),date)
+    for row in result["list"]:
+        n,h=client.digest(row["blobId"]);require(n==row["size"])
+        require(len(row["mailboxIds"])==1 and all(row["mailboxIds"].values()))
+        kw={k.lower():v for k,v in row["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
+        found[sig(n,h,next(iter(row["mailboxIds"])),kw,row["receivedAt"])].append(row["id"])
+    out=[]
+    for e in entries:
+        key=sig(e["size"],e["sha256"],e["mailboxId"],e["keywords"],e["receivedAt"])
+        require(found[key]);found[key].sort();out.append(found[key].pop(0))
+    require(all(not x for x in found.values()) and len(set(out))==len(out))
+    return out

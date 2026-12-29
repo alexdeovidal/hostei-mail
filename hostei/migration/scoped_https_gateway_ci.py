@@ -199,27 +199,31 @@ from local_imap_append import connect
 from imaplib import IMAP4
 cfg=json.load(open('/run/migration/config.json'))
 client=LocalJmap(cfg,'Bearer '+sys.stdin.read())
-i=connect(client,cfg)
-def denied(label,fn):
+def denied(label,fn,selected=False):
+    i=connect(client,cfg)
     try:
-        t,_=fn()
-        assert t!='OK',label+' unexpectedly allowed'
-    except IMAP4.error:pass
-    print("DENIED",label,flush=True)
-try:
-    denied('SELECT',lambda:i.select('INBOX',readonly=False))
-    t,_=i.select('INBOX',readonly=True);assert t=='OK'
-    denied('STORE',lambda:i.uid('STORE','1','+FLAGS','(\\Deleted)'))
-    denied('COPY',lambda:i.uid('COPY','1','INBOX'))
-    denied('EXPUNGE',lambda:i.expunge())
-    denied('CREATE',lambda:i.create('forbidden-new-folder'))
-    denied('DELETE',lambda:i.delete('INBOX'))
-finally:i.logout()
+        if selected:
+            t,_=i.select('INBOX',readonly=True);assert t=='OK','EXAMINE setup'
+        try:
+            t,_=fn(i)
+            assert t!='OK',label+' unexpectedly allowed'
+        except IMAP4.error:pass
+        print("DENIED",label,flush=True)
+    finally:
+        try:i.logout()
+        except (IMAP4.error,OSError):pass
+denied('SELECT',lambda i:i.select('INBOX',readonly=False))
+denied('STORE',lambda i:i.uid('STORE','1','+FLAGS','(\\Deleted)'),True)
+denied('COPY',lambda i:i.uid('COPY','1','INBOX'),True)
+denied('EXPUNGE',lambda i:i.expunge(),True)
+denied('CREATE',lambda i:i.create('forbidden-new-folder'))
+denied('DELETE',lambda i:i.delete('INBOX'))
 print('PASS_READ_ONLY_IMAP_SCOPE')
 """
             result=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",probe_uid],input=secret.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             if result.returncode!=0:print("SYNTHETIC_SCOPE_DIAGNOSTIC",result.stdout.decode(errors="replace")[-1000:],result.stderr.decode(errors="replace")[-1000:],flush=True)
             check(result.returncode==0 and b"PASS_READ_ONLY_IMAP_SCOPE" in result.stdout,"expanded readback credential permits mutation or no read-only scope")
+            check(not any(x["name"]=="forbidden-new-folder" for x in alice.call("Mailbox/get",{})["list"]),"forbidden folder created")
             print("PASS actual scoped IMAP read-only mutation denials",flush=True)
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")

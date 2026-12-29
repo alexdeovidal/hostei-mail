@@ -99,7 +99,7 @@ def benchmark(p,alice,bob,c,cb,docker,total):
             rows=admin.call("Mailbox/get",{"ids":list(expected)})["list"]
             check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
         lanes=[]
-        def factory(account,client,box,amount):
+        def factory(account,client,box,amount,approved_id):
             lane=FixtureLane(p,account,client,box,amount);lanes.append(lane)
             if os.getenv("HOSTEI_STORAGE_GUARD_FIXTURE"):
                 from autonomous_manifest_lab import ManifestBoundLane,digest_row
@@ -109,7 +109,7 @@ def benchmark(p,alice,bob,c,cb,docker,total):
                     row=lane.source.row(rid)
                     rows.append({"id":rid,"bytes":row[4],"rowSha256":digest_row(row)})
                 check(len(rows)==amount,"immutable synthetic manifest count")
-                return ManifestBoundLane(lane,rows)
+                return ManifestBoundLane(lane,rows,hashlib.sha256(approved_id.encode()).hexdigest())
             return lane
         # Outer fixture independently revokes keys after both rounds.
         from automated_window import BoundaryHealth,DurableWindow
@@ -121,7 +121,7 @@ def benchmark(p,alice,bob,c,cb,docker,total):
         # unequal 34-message difference ensures non-padded tail; each lane exact.
         half=total//rounds//2;amounts=[half-17,half+17]
         try:
-            out=run([lambda:factory(names[0],c,maps[0],amounts[0]),lambda:factory(names[1],cb,maps[1],amounts[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes),stop_requested=gate,checkpoint=cp.checkpoint)
+            out=run([lambda:factory(names[0],c,maps[0],amounts[0],alice.aid),lambda:factory(names[1],cb,maps[1],amounts[1],bob.aid)],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes),stop_requested=gate,checkpoint=cp.checkpoint)
             cp.final(out,gate.reason)
         finally:cp.close()
         check(out["counts"]==amounts and cp.prev["verified"]==sum(amounts) and not gate.stopped,"asymmetric tail or checkpoint failed")

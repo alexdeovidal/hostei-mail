@@ -92,7 +92,7 @@ def main():
             def envelope(items,account=alice.aid,corrupt=False,box=None,client=None):
                 client=client or c
                 records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":box or folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]
-                m=json.dumps({"version":1,"accountId":account,"records":records}).encode()
+                m=json.dumps({"version":2,"accountId":account,"records":records}).encode()
                 payload=struct.pack(">I",len(m))+m+b"".join(raw for _,raw in items)
                 if corrupt:payload=payload[:-1]+bytes([payload[-1]^1])
                 conn=client.conn()

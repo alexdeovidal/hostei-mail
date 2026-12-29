@@ -88,6 +88,11 @@ def validate(c,fixture=False):
     need(isinstance(c["max_object_bytes"],int) and 1<=c["max_object_bytes"]<=5*1024**3,"object_size_limit")
     need(isinstance(c["timeout_seconds"],int) and 10<=c["timeout_seconds"]<=86400,"timeout_required")
     need(isinstance(c["min_free_bytes"],int) and c["min_free_bytes"]>0,"disk_reserve_required")
+    if not fixture:
+        schedule=c.get("native_schedule",{})
+        need(schedule.get("@type")=="Daily" and type(schedule.get("hour")) is int and 0<=schedule["hour"]<24 and type(schedule.get("minute")) is int and 0<=schedule["minute"]<60,"daily_native_schedule_required")
+        lead=c.get("checkpoint_start_lead_seconds")
+        need(type(lead) is int and 30<=lead<=900 and c["timeout_seconds"]>lead+30,"checkpoint_window_required")
     need(c["native_mount"]=="/backup","native_mount_mismatch")
     need(c["blob_key_mount"]=="/run/secrets/hostei-blob.key" and c["backup_key_mount"]=="/run/secrets/hostei-backup.key","mount_mismatch")
     need(Path(c["native_dir"]).is_dir(),"native_directory_missing")
@@ -168,6 +173,7 @@ def verify_runtime_config(c):
     d=get_singleton(c,"DataRetention")
     need(d.get("backupTarget",{}).get("@type")=="FileSystem" and d["backupTarget"].get("path")==c["native_mount"],"native_backup_target_mismatch")
     need(d.get("backupVerify")=="full" and d.get("backupEncryptionKey")==c["backup_key_id"],"native_full_verification_or_key_missing")
+    need(d.get("backupSchedule")==c["native_schedule"],"native_daily_schedule_mismatch")
     b=get_singleton(c,"BlobStore")
     need(b.get("@type")=="S3" and b.get("bucket")==c["active"]["bucket"] and b.get("keyPrefix")==ACTIVE_PREFIX,"active_blob_config_mismatch")
     need(b.get("allowInvalidCerts") is False and b.get("verifyAfterWrite") is True,"blob_tls_or_write_verify")
@@ -178,18 +184,32 @@ def verify_runtime_config(c):
         k=json.loads(cli(c,"get","SymmetricKey",key_id,"--json"))
         need(k.get("key",{}).get("@type")=="File" and k["key"].get("filePath")==mount,"key_must_be_file_reference")
 
+def scheduled_due(c,t):
+    """Require the wrapper to start before today's exact UTC native schedule.
+    Do not accept a stale or already-completed checkpoint."""
+    schedule=c["native_schedule"]
+    due=t.replace(hour=schedule["hour"],minute=schedule["minute"],second=0,microsecond=0)
+    delta=(due-t).total_seconds()
+    need(0<delta<=c["checkpoint_start_lead_seconds"],"outside_checkpoint_prestart_window")
+    return due
+
 def new_native_checkpoint(c):
+    # The native scheduler creates the checkpoint; the backup API token is
+    # read-only. StoreMaintenance permission also permits purge operations,
+    # so never grant it to a persistent automated credential.
     verify_runtime_config(c)
     root=Path(c["native_dir"])
+    due=scheduled_due(c,now())
     old={p.parent.name for p in root.glob("backup-*/manifest.json")}
-    due=iso(now())
-    cli(c,"create","Task/StoreMaintenance","--field","maintenanceType=backup",
-        "--field","status="+json.dumps({"@type":"Pending","due":due}))
     deadline=time.monotonic()+c["timeout_seconds"]
     while time.monotonic()<deadline:
         found=[p.parent for p in root.glob("backup-*/manifest.json") if p.parent.name not in old]
         need(len(found)<=1,"ambiguous_native_checkpoint")
         if found:
+            stamp=found[0].name
+            need(STAMP.fullmatch(stamp) is not None,"invalid_native_checkpoint_name")
+            started=dt.datetime.strptime(stamp[:23],"backup-%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+            need(started>=due,"checkpoint_precedes_scheduled_window")
             return found[0]
         time.sleep(2)
     raise GateError("native_manifest_timeout")

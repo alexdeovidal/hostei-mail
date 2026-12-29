@@ -75,7 +75,15 @@ def receive(stream,length,client,db):
             else:
                 db.execute("INSERT INTO envelope VALUES(?,?,?,NULL,'pending')",(client.aid,e["ref"],canonical(e)));new.append(i)
     results={}
-    for i,mid in prior.items():verify(client,rec[i],mid);results[i]=mid
+    for i,mid in prior.items():
+        if imap.fixture_uidreadback():
+            row=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[i]["ref"])).fetchone()
+            require(row and all(row) and mid==imap.stable_receipt(client.aid,rec[i]["mailboxId"],*row))
+            session=imap.connect(client,client.cfg)
+            try:imap.verify_uid(session,boxes[rec[i]["mailboxId"]],rec[i],*row)
+            finally:session.logout()
+        else:verify(client,rec[i],mid)
+        results[i]=mid
     if new:
         # At most four distinct authenticated IMAP sessions in ONE account.
         # Account-level exclusive envelope lock remains held throughout.
@@ -86,7 +94,7 @@ def receive(stream,length,client,db):
             with ThreadPoolExecutor(max_workers=len(sessions)) as pool:
                 group_size=64 if imap.fixture_workers(client.cfg)==8 or imap.fixture_multiappend() else 16
                 for start in range(0,len(new),group_size):
-                    group=new[start:start+group_size];before=imap.state(client)
+                    group=new[start:start+group_size];before='fixture-uid' if imap.fixture_uidreadback() else imap.state(client)
                     with db:
                         for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
                     if imap.fixture_multiappend():
@@ -121,7 +129,23 @@ def receive(stream,length,client,db):
                                     db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,rec[j]["ref"]))
                         # Never append a further window if any acknowledgement ambiguous.
                         if failure is not None:raise failure
-                    mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))
+                    if imap.fixture_uidreadback():
+                        mapped=[]
+                        for j in group:
+                            row=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[j]["ref"])).fetchone()
+                            require(row and all(row));mapped.append(imap.stable_receipt(client.aid,rec[j]["mailboxId"],*row))
+                        def readback(session,js):
+                            for j,uidv,uid in js:imap.verify_uid(session,boxes[rec[j]["mailboxId"]],rec[j],uidv,uid)
+                        tasks=[]
+                        for j in group:
+                            row=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[j]["ref"])).fetchone()
+                            tasks.append((j,*row))
+                        # Read each via the exact same temporary account but EXAMINE,
+                        # max four fetchers regardless of APPEND worker experiment.
+                        readers=min(4,len(sessions))
+                        checks=[pool.submit(readback,sessions[n],tasks[n::readers]) for n in range(readers)]
+                        for f in checks:f.result()
+                    else:mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))
                     with db:
                         for j,mid in zip(group,mapped):
                             db.execute("UPDATE envelope SET destination=?,state='verified' WHERE account=? AND ref=?",(mid,client.aid,rec[j]["ref"]))

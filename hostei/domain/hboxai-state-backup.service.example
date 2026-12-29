@@ -1,0 +1,23 @@
+# CANDIDATE ONLY. Do not install or activate without operational approval and gates.
+[Unit]
+Description=HBox AI local state backup only
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/hboxai-state-backup/state_backup.py --config /etc/hostei-mail/hboxai-state-backup.json --run
+TimeoutStartSec=300
+RuntimeMaxSec=300
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/lib/docker/volumes/hboxai-webmail_hboxai-webmail-data/_data
+ReadWritePaths=/etc/hostei-mail/hboxai-state-journal
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=600M
+# No Restart=; uncertain PUT is never automatically retried.

@@ -7,6 +7,7 @@ from maildir_stream_fixture import *
 HOST="127.0.0.1"; PORT=18080
 CAP=["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]
 FIXTURE_USERS=("alice@example.org","bob@example.org")
+if os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("HOSTEI_FIXTURE_ACCOUNTS")=="4":FIXTURE_USERS+=("carol@example.org","dave@example.org")
 def guard_path(url):
     p=urllib.parse.urlsplit(url)
     check(((p.scheme=="http" and p.hostname in ("127.0.0.1","localhost") and p.port in (8080,18080)) or (p.scheme in ("http","https") and p.hostname=="mail.example.org" and p.port in (None,443,8080,18080))) and not p.username and not p.password and not p.fragment,"session URL outside fixture")

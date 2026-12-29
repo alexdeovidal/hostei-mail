@@ -8,7 +8,20 @@ import os
 from pathlib import Path
 import re
 import sys
-from online_backup import GateError,need,private_file,make_s3,now
+from online_backup import GateError,need,private_file,make_s3,now,MOTOR_ID
+
+# Historical recovery is read-only. Keep every explicitly approved image
+# digest required for an immutable retained checkpoint; unlike the live writer,
+# recovery must not require all retained markers to use today's webmail build.
+APPROVED_WEB_IDS=frozenset((
+    "sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c",
+    "sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f",
+))
+
+def verify_image_ids(ids):
+    need(isinstance(ids,dict) and set(ids)=={"motor","webmail"} and
+         ids["motor"]==MOTOR_ID and isinstance(ids["webmail"],str) and
+         ids["webmail"] in APPROVED_WEB_IDS,"unapproved_checkpoint_image_ids")
 
 def check_record(s3,bucket,r,expected_prefix,marker=False):
     need(set(("key","version_id","size","sha256","retain_until","mode"))<=set(r),"record_invalid")
@@ -55,6 +68,7 @@ def verify(s3,bucket,prefix,receipt):
     raw=check_record(s3,bucket,marker,expected_prefix,True)
     complete=json.loads(raw)
     need(complete["schema"]==1 and complete["checkpoint_id"]==ident and complete["status"]=="UPLOADED_UNVERIFIED","completion_marker_invalid")
+    verify_image_ids(complete.get("image_ids"))
     objs=complete["objects"]
     need(len(objs)==receipt["object_count"] and len(objs)>0,"object_count_mismatch")
     need(len({(x["key"],x["version_id"]) for x in objs})==len(objs),"duplicate_reference")

@@ -64,8 +64,8 @@ def main():
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
-        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
-        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
+        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailQuery"))
+        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailQuery"))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")
@@ -73,7 +73,7 @@ def main():
             p=pathlib.Path(tmp); p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+3300,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+3300,"work_until":time.time()+1800,"drain_until":time.time()+2700,"protocol_version":2,"append_workers":int(os.getenv("HOSTEI_FIXTURE_WORKERS","4")),"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
             (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
@@ -155,6 +155,9 @@ def main():
             bad_method("x:Account/query",{"accountId":alice.aid})
             bad_method("EmailSubmission/set",{"accountId":alice.aid,"create":{"x":{"emailId":mid}}})
             bad_method("Email/set",{"accountId":alice.aid,"destroy":[mid]})
+            bad_method("Email/get",{"accountId":alice.aid,"ids":[mid]})
+            bad_method("Email/changes",{"accountId":alice.aid,"sinceState":"0"})
+            check(c.bad("/jmap/download/"+alice.aid+"/fake/fixture.eml")==403,"same-account raw download allowed")
             check(c.bad("/admin")==403,"admin path allowed")
             check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"cross-account blob path allowed")
             from scoped_https_gateway import Gateway

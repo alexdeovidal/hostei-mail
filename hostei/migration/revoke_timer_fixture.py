@@ -24,11 +24,16 @@ def main():
         admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=a.api
         count=0
         for x in cfg["accounts"]:
+            q={"accountId":x["accountId"],"ids":[x["keyId"]],"properties":["id"]}
+            before=method(admin,"x:ApiKey/get",q)
+            check(before[0]=="x:ApiKey/get" and before[1].get("list")==[{"id":x["keyId"]}] and not before[1].get("notFound"),"exact pre-revoke key ID readback")
             out=method(admin,"x:ApiKey/set",{"accountId":x["accountId"],"destroy":[x["keyId"]]})
             check(out[0]=="x:ApiKey/set" and out[1].get("destroyed")==[x["keyId"]],"exact synthetic revocation acknowledgement")
+            after=method(admin,"x:ApiKey/get",q)
+            check(after[0]=="x:ApiKey/get" and after[1].get("list")==[] and after[1].get("notFound")==[x["keyId"]],"exact independent key notFound readback")
             count+=1
         check(Jmap("alice@example.org").aid==a.aid and Jmap("bob@example.org").aid==b.aid,"original login unchanged")
-        payload=json.dumps({"windowId":cfg["windowId"],"revoked":count,"originalLoginUnchanged":True,"finishedNs":time.time_ns()},sort_keys=True).encode()
+        payload=json.dumps({"windowId":cfg["windowId"],"revoked":count,"originalLoginUnchanged":True,"readbackNotFound":count,"finishedNs":time.time_ns()},sort_keys=True).encode()
         fd=os.open("receipt.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444,dir_fd=d)
         try:
             os.fchmod(fd,0o444)

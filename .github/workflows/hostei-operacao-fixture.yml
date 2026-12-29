@@ -1,0 +1,74 @@
+name: Hostei Mail - rotina operacional backup fixture
+on:
+  push:
+    branches: [hostei-operacao-segura]
+    paths:
+      - 'hostei/production/**'
+      - '.github/workflows/hostei-operacao-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hostei-operacao-segura-fixture
+  cancel-in-progress: true
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Baixar hardened candidato exato para preflight local
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18101322540
+          run-id: 52418965803
+          repository: alexdeovidal/hostei-mail
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hostei-ops-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Validar sintaxe, modelo e IDs
+        run: |
+          set -euo pipefail
+          python3 -m py_compile hostei/production/*.py
+          bash -n hostei/production/health-probe.sh
+          python3 hostei/production/render_plan.py --bucket hostei-ci-fixture --region us-west-004 --blob-key-id abc --backup-key-id def > "$RUNNER_TEMP/hostei-plan.ndjson"
+          python3 -c 'import json,sys; p=[json.loads(x) for x in open(sys.argv[1])]; assert p[0]["value"]["keyPrefix"]=="production/"; assert p[-1]["value"]["backupVerify"]=="full"' "$RUNNER_TEMP/hostei-plan.ndjson"
+          p="$RUNNER_TEMP/hostei-ops-artifact"
+          mkdir "$p"
+          mapfile -t zips < <(find "$RUNNER_TEMP/hostei-ops-download" -type f -name '*.zip')
+          test "${#zips[@]}" = 1
+          printf '%s  %s\n' c1f2ec3edebf16b369eba7c964eff5ca4c78a3418195d0720d7055cacbd82b92 "${zips[0]}" | sha256sum -c -
+          unzip -q "${zips[0]}" -d "$p"
+          (cd "$p"; printf '%s  %s\n' ce6e39485910388db8a82d85faa14471c714d2bb38fbe3c59de67fd55aa08464 SHA256SUMS | sha256sum -c -; sha256sum -c SHA256SUMS >/dev/null)
+          docker load -i "$p/images/hostei-motor.tar.gz"
+          docker load -i "$p/images/hostei-webmail.tar.gz"
+          key="$RUNNER_TEMP/hostei-ops-blob.key"
+          back="$RUNNER_TEMP/hostei-ops-backup.key"
+          openssl rand -base64 32 > "$key"
+          openssl rand -base64 32 > "$back"
+          sudo chown 2000:2000 "$key" "$back"
+          sudo chmod 400 "$key" "$back"
+          mkdir "$RUNNER_TEMP/hostei-ops-native"
+          umask 077
+          printf '%s\n' 'HOSTEI_SERVER_IMAGE=hostei-stalwart:hardened-candidate' 'HOSTEI_WEBMAIL_IMAGE=hostei-webmail:39c6c1204d2c' 'HOSTEI_JMAP_URL=https://mail.example.org' 'HOSTEI_SESSION_SECRET=synthetic-ci-secret-only-12345678901234' 'B2_APP_KEY_ID=ci' 'B2_APP_KEY=ci' "HOSTEI_BLOB_KEY_FILE=$key" "HOSTEI_BACKUP_KEY_FILE=$back" "HOSTEI_NATIVE_BACKUP_DIR=$RUNNER_TEMP/hostei-ops-native" > "$RUNNER_TEMP/hostei-ops.env"
+          sudo chown root:root "$RUNNER_TEMP/hostei-ops.env"
+          sudo python3 hostei/production/preflight.py "$RUNNER_TEMP/hostei-ops.env"
+      - name: Iniciar Moto descartável e testar rotina
+        run: |
+          docker run -d --name hostei-ops-moto -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          python3 -m venv /tmp/hostei-ops-venv
+          /tmp/hostei-ops-venv/bin/pip install boto3==1.40.70
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          /tmp/hostei-ops-venv/bin/python hostei/production/test_backup_fixture.py
+      - name: Encerrar apenas fixture
+        if: always()
+        run: |
+          docker rm -f hostei-ops-moto 2>/dev/null || true
+          sudo rm -f "$RUNNER_TEMP/hostei-ops.env" "$RUNNER_TEMP/hostei-ops-blob.key" "$RUNNER_TEMP/hostei-ops-backup.key"

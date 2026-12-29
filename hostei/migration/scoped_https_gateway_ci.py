@@ -24,7 +24,7 @@ class GatewayClient(Jmap):
         self.api="/jmap/"
         self.upload=urllib.parse.urlsplit(self.session["uploadUrl"].replace("{accountId}",aid)).path
     def conn(self):
-        return http.client.HTTPSConnection(GATE,8443,timeout=30,context=self.ctx)
+        return http.client.HTTPSConnection(GATE,8443,timeout=180,context=self.ctx)
     def connection(self):return self.conn()
     def request(self,method,path,body=None,headers=None,stream=None,length=None):
         c=self.conn()
@@ -73,12 +73,12 @@ def main():
             p=pathlib.Path(tmp); p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+900,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+3300,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
             (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
@@ -187,6 +187,9 @@ def main():
             if result.returncode!=0:print("SYNTHETIC_OUTSIDER_ERROR",result.returncode,result.stderr.decode(errors="replace")[-1000:])
             check(result.returncode==0 and result.stdout.strip() in (b"OUTSIDER_DENIED_TLS",b"OUTSIDER_DENIED_HTTP"),"unexpected outsider outcome")
             print("PASS exact engine: isolated gateway peer, TLS CA verification, wire readback, denied other peer, spoofed forwarding header, cross-account, admin, send and destroy")
+            if os.getenv("HOSTEI_FIXTURE_TOTAL"):
+                from throughput_fixture import benchmark
+                benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})

@@ -456,7 +456,7 @@ def validate_receipt(receipt,installation):
 
 def build_checkpoint(*,installation,checkpoint,snapshot,snapshot_digest,store,sealer,
                      index_path,mode,horizon,part_size=MAX_PART,shard_size=MAX_SHARD,catalog=None,
-                     image_ids=None):
+                     image_ids=None,resume_journal=None):
     """Caller is responsible for source consistency proof; default impossible.
     Failure may leave immutable orphan objects; never overwrite/delete them."""
     need(image_ids=={"motor":MOTOR_ID,"webmail":WEB_ID},"unapproved_image_ids")
@@ -466,20 +466,36 @@ def build_checkpoint(*,installation,checkpoint,snapshot,snapshot_digest,store,se
     need(utc(horizon)>=datetime.now(timezone.utc)+timedelta(days=30),"retention_horizon")
     need(catalog is None or catalog.installation==installation,"catalog_scope")
     prefix=checkpoint_prefix(installation,checkpoint); installation_scope=scope(installation)
+    if resume_journal is not None:
+        resume_journal.begin(installation,checkpoint,snapshot_digest,mode,horizon,part_size,image_ids)
     idx=Index(index_path); writer=ShardWriter(store,sealer,prefix,mode,horizon,shard_size)
-    copied=reused=0
+    copied=reused=resumed=0
     try:
         for spec in snapshot.entries():
             item=spec.document()
             idx.add(item)
-            record=reuse_from_catalog(item,catalog,store,installation_scope,mode,horizon,part_size)
+            record=None
+            if resume_journal is not None:
+                record=resume_journal.lookup(item)
+                if record is not None:
+                    try:
+                        for ref in validate_record(record,item,installation_scope,mode,horizon,part_size):
+                            proof_exact(store,ref,mode,horizon)
+                    except GateError:
+                        record=None
+                    else:
+                        resumed+=1
             if record is None:
-                record=copy_item(spec,item,snapshot,store,prefix,idx.count,mode,horizon,part_size)
-                copied+=1
-            else:
-                reused+=1
+                record=reuse_from_catalog(item,catalog,store,installation_scope,mode,horizon,part_size)
+                if record is None:
+                    record=copy_item(spec,item,snapshot,store,prefix,idx.count,mode,horizon,part_size)
+                    copied+=1
+                else:
+                    reused+=1
             for ref in validate_record(record,item,installation_scope,mode,horizon,part_size):
                 idx.add_ref(ref)
+            if resume_journal is not None:
+                resume_journal.save(record)
             writer.add(record)
         digest,counts=idx.inventory()
         need(digest==snapshot_digest and snapshot.guard(snapshot_digest) is True,"snapshot_changed_or_missing_reference")
@@ -490,10 +506,14 @@ def build_checkpoint(*,installation,checkpoint,snapshot,snapshot_digest,store,se
               "record_count":idx.count,"counts":counts,"shards":shards}
         raw=canon(root);need(len(raw)<=MAX_ROOT,"root_marker_limit")
         need(snapshot.guard(snapshot_digest) is True,"snapshot_changed_before_marker")
+        if resume_journal is not None:
+            resume_journal.marker_prepare(checkpoint,prefix+"COMPLETE.json",digest_bytes(raw))
         ref=put_checked(store,prefix+"COMPLETE.json",raw,prefix,mode,horizon,MAX_ROOT)
         receipt=dict(schema=2,installation=installation,checkpoint=checkpoint,
                      snapshot_sha256=snapshot_digest,root=ref.document(),mode=mode,horizon=horizon)
-        return receipt,dict(copied=copied,reused=reused,manifest_plain_bytes=writer.total_plain)
+        if resume_journal is not None:
+            resume_journal.mark_committed(receipt)
+        return receipt,dict(copied=copied,reused=reused,resumed=resumed,manifest_plain_bytes=writer.total_plain)
     finally:
         idx.close()
 

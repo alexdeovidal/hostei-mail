@@ -1,0 +1,95 @@
+name: Hostei parallel IMAP envelope lab
+on:
+  push:
+    branches: [hostei-imap-parallel-lab]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18101322540
+          run-id: 52418965803
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hostei-migration-hardened-download
+          skip-decompress: true
+      - name: Exact hardened artifact
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/hostei-migration-hardened"
+          mkdir "$p"
+          mapfile -t zips < <(find "$RUNNER_TEMP/hostei-migration-hardened-download" -type f -name '*.zip')
+          test "${#zips[@]}" = 1
+          printf '%s  %s\n' c1f2ec3edebf16b369eba7c964eff5ca4c78a3418195d0720d7055cacbd82b92 "${zips[0]}" | sha256sum -c -
+          unzip -q "${zips[0]}" -d "$p"
+          (cd "$p"; printf '%s  %s\n' ce6e39485910388db8a82d85faa14471c714d2bb38fbe3c59de67fd55aa08464 SHA256SUMS | sha256sum -c -; sha256sum -c SHA256SUMS >/dev/null)
+          docker load -i "$p/images/hostei-motor.tar.gz"
+          test "$(docker image inspect hostei-stalwart:hardened-candidate --format '{{.Id}}')" = sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae
+          test -s "$p/evidence/selected-cargo-tree.txt"
+          test -s "$p/evidence/selected-feature-tree.txt"
+          for pkg in 'lz4_flex v0\.10\.0' 'rsa v0\.9\.10'; do
+            if grep -Eq "$pkg([[:space:]]|$)" "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt"; then
+              echo "$pkg PRESENTE na árvore Community; requer revisão"
+              grep -E "$pkg([[:space:]]|$)" "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt" || true
+            else
+              echo "$pkg AUSENTE nas duas árvores selecionadas; não suprime achados do lockfile."
+            fi
+          done
+          sha256sum "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt"
+      - name: Bootstrap synthetic mailboxes
+        env:
+          STALWART_URL: http://127.0.0.1:18080
+          STALWART_USER: admin
+          STALWART_PASSWORD: bootstrap-secret
+        run: |
+          set -euo pipefail
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          cli=integration/stalwart/stalwart-cli
+          docker network create hostei-migration-net
+          docker run -d --name hostei-migration-dest --network hostei-migration-net --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --sysctl net.ipv4.ip_unprivileged_port_start=0 -p 127.0.0.1:18080:8080 -p 127.0.0.1:22025:587 -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret hostei-stalwart:hardened-candidate
+          wait_http() {
+            for i in $(seq 1 90); do
+              if curl -fsS -u admin:bootstrap-secret "$STALWART_URL/jmap/session" >/dev/null; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_http
+          "$cli" apply --file integration/stalwart/plan-bootstrap.ndjson --quiet
+          docker restart hostei-migration-dest
+          wait_http
+          domain_id=$("$cli" query Domain --json | head -1 | sed -E 's/.*"id":"([^"]+)".*/\1/')
+          test -n "$domain_id"
+          python3 -c 'import pathlib,sys; print(pathlib.Path("integration/stalwart/plan-accounts.ndjson.tpl").read_text().replace("${DOMAIN_ID}",sys.argv[1]).replace("${TEST_ACCOUNT_PASSWORD}","test-pass-123"))' "$domain_id" > "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mail.example.org -addext subjectAltName=DNS:mail.example.org -keyout "$RUNNER_TEMP/fixture-tls.key" -out "$RUNNER_TEMP/fixture-tls.crt" >/dev/null 2>&1
+          python3 - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ["RUNNER_TEMP"]);p=d/"hostei-migration-bootstrap-plan.ndjson"
+          rows=[json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+          for row in rows:
+              if row["object"]=="NetworkListener" and "imap" in row["value"]:
+                  row["value"]["imap"].update({"useTls":True,"implicitTls":True,"bind":{"[::]:993":True}})
+          rows.append({"@type":"create","object":"Certificate","value":{"fixture":{"certificate":{"@type":"Text","value":(d/"fixture-tls.crt").read_text()},"privateKey":{"@type":"Text","secret":(d/"fixture-tls.key").read_text()}}}})
+          p.write_text(chr(10).join(json.dumps(x) for x in rows)+chr(10))
+          PY
+          "$cli" apply --file "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" --quiet
+          docker restart hostei-migration-dest
+          wait_http
+      - name: Scoped HTTPS envelope via local IMAP TLS
+        run: |
+          export FIXTURE_SOURCE_IP=$(docker network inspect hostei-migration-net --format '{{(index .IPAM.Config 0).Gateway}}')
+          export FIXTURE_CERT="$RUNNER_TEMP/fixture-tls.crt"
+          docker pull python:3.12-slim
+          python3 -m py_compile hostei/migration/{local_imap_append,envelope_receiver,envelope_sender,scoped_https_gateway,scoped_https_gateway_ci}.py
+          python3 hostei/migration/scoped_https_gateway_ci.py
+      - name: Clean up synthetic fixtures
+        if: always()
+        run: |
+          docker rm -fv hostei-migration-source hostei-migration-dest 2>/dev/null || true
+          docker network rm hostei-migration-net 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/hostei-dovecot-users" "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" "$RUNNER_TEMP/fixture-tls.crt" "$RUNNER_TEMP/fixture-tls.key"

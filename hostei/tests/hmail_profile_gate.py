@@ -21,7 +21,7 @@ BACKUP=ROOT/"backup"
 CLI=["integration/stalwart/stalwart-cli"]
 ENV=dict(os.environ,STALWART_URL="http://127.0.0.1:18080",
          STALWART_USER="admin",STALWART_PASSWORD="bootstrap-secret")
-BASE=["docker","run","-d","--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges",
+BASE=["docker","run","-d","--dns","127.0.0.1","--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges",
       "--read-only","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777","--sysctl","net.ipv4.ip_unprivileged_port_start=0"]
 PORTS=["-p","127.0.0.1:18080:8080","-p","127.0.0.1:1025:587","-p","127.0.0.1:1143:143"]
 SOURCE_BUCKET="hostei-native-source"
@@ -42,7 +42,7 @@ def restart(name):
     repeat_until(ready,seconds=120)
 
 def s3(bucket,network,moto_name,credential):
-    run("docker","run","-d","--name",moto_name,"--network",network,"--network-alias","hostei-moto",
+    run("docker","run","-d","--dns","127.0.0.1","--name",moto_name,"--network",network,"--network-alias","hostei-moto",
         "-p","127.0.0.1:5000:5000","ghcr.io/getmoto/motoserver:5.1.18")
     repeat_until(lambda:subprocess.run(["curl","-fsS","http://127.0.0.1:5000/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
     client=boto3.client("s3",endpoint_url="http://127.0.0.1:5000",region_name="us-east-1",
@@ -86,8 +86,24 @@ def send(marker,attachment):
 def create_volume(name):
     run("docker","volume","create",name)
 
+# Docker's --internal mode prevents host-published loopback access. Instead
+# keep the test's bridge routable from its disposable CI host and drop NEW
+# traffic out of the bridge and to the host itself. Established replies to
+# runner-initiated loopback requests still work. Same-bridge Moto/JMAP work.
+BRIDGES={"hostei-native-source-net":"hmail-av-src","hostei-native-restore-net":"hmail-av-rst"}
+def isolated_network(network):
+    bridge=BRIDGES[network]
+    run("docker","network","create","--opt","com.docker.network.bridge.name="+bridge,network)
+    assert subprocess.check_output(["docker","network","inspect",network,"--format","{{.EnableIPv6}}"],text=True).strip()=="false"
+    forward=["-i",bridge,"!","-o",bridge,"-m","conntrack","--ctstate","NEW","-j","REJECT"]
+    local=["-i",bridge,"-m","conntrack","--ctstate","NEW","-j","REJECT"]
+    run("sudo","iptables","-w","-I","DOCKER-USER","1",*forward)
+    run("sudo","iptables","-w","-I","INPUT","1",*local)
+    run("sudo","iptables","-w","-C","DOCKER-USER",*forward)
+    run("sudo","iptables","-w","-C","INPUT",*local)
+
 def boot_fresh():
-    run("docker","network","create","--internal","hostei-native-source-net")
+    isolated_network("hostei-native-source-net")
     create_volume("hostei-native-source-data")
     create_volume("hostei-native-source-config")
     run(*(BASE+["--name","hostei-native-source","--network","hostei-native-source-net"]+PORTS+
@@ -135,7 +151,7 @@ def native_restore(name,volume,backup_path,backup_name,key,expect_failure=None):
 # Its browser-visible JMAP endpoint is the host loopback, mirrored inside the
 # webmail container by a local-only Node TCP forwarder to the fixture motor.
 def start_webmail(network, motor):
-    run("docker","run","-d","--name","hostei-profile-webmail","--network",network,
+    run("docker","run","-d","--dns","127.0.0.1","--name","hostei-profile-webmail","--network",network,
         "--user","1001:0","--cap-drop","ALL","--security-opt","no-new-privileges",
         "-p","127.0.0.1:13000:3000",
         "-e","APP_NAME=Hmail","-e","NO_THIRD_PARTY_TRAFFIC=true",
@@ -234,7 +250,7 @@ def main():
     first.write_bytes(bytes([bytes_[0]^1])+bytes_[1:])
     native_restore("hostei-native-corrupt","hostei-native-corrupt-data",corrupted,name,"backup.key","damaged")
     native_restore("hostei-native-restore-command","hostei-native-restored-data",BACKUP,name,"backup.key")
-    run("docker","network","create","--internal","hostei-native-restore-net")
+    isolated_network("hostei-native-restore-net")
     restored=s3(RESTORE_BUCKET,"hostei-native-restore-net","hostei-native-restore-moto","restore-fixture")
     for key,(raw,sha) in blobs.items():
         restored.put_object(Bucket=RESTORE_BUCKET,Key=key,Body=raw)

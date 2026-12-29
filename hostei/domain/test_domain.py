@@ -85,7 +85,12 @@ def run_http():
         if origin in ORIGINS:
             assert code==200 and h.get("access-control-allow-origin")==[origin],(code,origin)
             assert h.get("access-control-allow-credentials")==["true"]
-            assert "origin" in ",".join(h.get("vary",[])).lower()
+            # Traefik synthesizes preflight itself. Verify Vary on the actual
+            # upstream response (addVaryHeader applies on forwarded responses).
+            actual,h2,_=request(JMAP,"/.well-known/jmap",extra=["Origin: "+origin])
+            assert actual in (200,401,403,404),(actual,origin)
+            assert h2.get("access-control-allow-origin")==[origin],(actual,origin)
+            assert "origin" in ",".join(h2.get("vary",[])).lower(),(actual,origin)
         else:assert not h.get("access-control-allow-origin"),origin
     for host,route in [(APEX,"/admin"),(APEX,"/pt/admin"),(APEX,"/api/admin/settings"),
                        (APEX,"/setup"),(APEX,"/api/health/live"),(JMAP,"/admin"),

@@ -1,0 +1,6 @@
+{
+  "bucket": "",
+  "region": "",
+  "prefix": "checkpoints/REPLACE_OPAQUE_ID/",
+  "credentials_file": "/etc/hostei-recovery/read-only.json"
+}

@@ -2,7 +2,7 @@
 Synthetic CI only until verified and approved. Never opens public IMAP or uses master
 credentials. A single account token authenticates both JMAP readback and IMAP TLS.
 """
-import base64,datetime,imaplib,socket,ssl,re,time,hashlib
+import base64,datetime,imaplib,socket,ssl,re,time,hashlib,threading,collections
 def require(v):
     if not v:raise ValueError("local IMAP migration rejected")
 def modified_utf7(name):
@@ -59,6 +59,24 @@ class PinnedImap(imaplib.IMAP4_SSL):
         if isinstance(data,BoundedLiteral):
             for b in data.chunks():super().send(b)
         else:super().send(data)
+_rate_lock=threading.Lock()
+_rate_windows={}
+def fixture_rate_wait(aid,expires,cost=1):
+    # Lab default verified from Stalwart config: 2000 requests/60s.
+    # Reserve at most 1500/60s, including approximate authentication/list/
+    # logout overhead; never use unlimitedRequests or modify server limits.
+    if not fixture_uidreadback():return
+    require(1<=cost<=8)
+    while True:
+        now=time.monotonic()
+        with _rate_lock:
+            q=_rate_windows.setdefault(aid,collections.deque())
+            while q and q[0]<=now-60:q.popleft()
+            if len(q)+cost<=1500:
+                q.extend([now]*cost);return
+            wait=max(.05,q[0]+60-now+.05)
+        require(time.time()+wait+10<expires)
+        time.sleep(wait)
 def connect(client,cfg):
     auth=client.auth;require(auth.startswith("Bearer API_"))
     name=cfg["account_usernames"][client.aid];require(re.fullmatch(r"[A-Za-z0-9_.+@-]+",name) is not None and "@" in name)
@@ -66,7 +84,9 @@ def connect(client,cfg):
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     require(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
     require(re.fullmatch(r"[a-f0-9]{64}",cfg["imap_leaf_sha256"]))
+    fixture_rate_wait(client.aid,cfg['expires'],5)
     i=PinnedImap(cfg["imap_host"],cfg["backend_ip"],cfg["imap_port"],ctx,cfg["imap_leaf_sha256"])
+    i._fixture_aid=client.aid;i._fixture_expires=cfg['expires']
     try:
         require("AUTH=XOAUTH2" in i.capabilities)
         require(i.authenticate("XOAUTH2",lambda _:("user="+name+"\x01auth=Bearer "+auth[7:]+"\x01\x01").encode())[0]=="OK")
@@ -85,6 +105,7 @@ def connect(client,cfg):
         raise
 def append(i,path,e,data):
     require(0<len(data)<=50_000_000)
+    fixture_rate_wait(i._fixture_aid,i._fixture_expires)
     lit=BoundedLiteral(data);i.literal=lit
     t,_=i._simple_command("APPEND",i._quote(path),flags(e["keywords"]),internaldate(e["receivedAt"]))
     # Intentionally bypass IMAP4.append's newline conversion, not server checks.
@@ -113,6 +134,7 @@ def multiappend(i,path,entries,payload):
     require(sum(map(len,payload))<=8*1024*1024 and all(0<len(x)<=50_000_000 for x in payload))
     # Synchronizing literals; no ordinary IMAP commands, quota or TLS changes.
     # NO/BAD/disconnect stays pending. Never assume failure was atomic.
+    fixture_rate_wait(i._fixture_aid,i._fixture_expires)
     tag=i._new_tag()
     for j,(entry,data) in enumerate(zip(entries,payload)):
         prefix=tag+b" APPEND "+i._quote(path).encode("ascii") if j==0 else b""
@@ -201,12 +223,14 @@ def verify_uids(i,path,records):
     require(len(expected)==len(records) and all(u.isdigit() for u in expected))
     require(len(records)==1 or sum(e["size"] for e,_,_ in records)<=8*1024*1024)
     if getattr(i,"_fixture_selected",None)!=(path,uidv):
+        fixture_rate_wait(i._fixture_aid,i._fixture_expires)
         t,answer=i.select(i._quote(path),readonly=True)
         if t!="OK":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
         require(t=="OK")
         values=i.response("UIDVALIDITY")[1]
         require(len(values)==1 and values[0]==uidv.encode())
         i._fixture_selected=(path,uidv)
+    fixture_rate_wait(i._fixture_aid,i._fixture_expires)
     t,rows=i.uid("FETCH",",".join(expected),"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")
     if t!="OK":print("SYNTHETIC_FETCH_FAILURE",t,flush=True)
     require(t=="OK")

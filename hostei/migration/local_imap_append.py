@@ -102,11 +102,15 @@ def match_created(client,entries,ids):
     found=defaultdict(list)
     def sig(size,sha,box,kw,date):
         return (size,sha,box,tuple(sorted(kw.items())),date)
-    for row in result["list"]:
-        n,h=client.digest(row["blobId"]);require(n==row["size"])
-        require(len(row["mailboxIds"])==1 and all(row["mailboxIds"].values()))
-        kw={k.lower():v for k,v in row["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
-        found[sig(n,h,next(iter(row["mailboxIds"])),kw,row["receivedAt"])].append(row["id"])
+    # Each digest streams independently, with no shared HTTP socket or MIME buffer.
+    from concurrent.futures import ThreadPoolExecutor
+    rows=result["list"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for row,(n,h) in zip(rows,pool.map(lambda row:client.digest(row["blobId"]),rows)):
+            require(n==row["size"])
+            require(len(row["mailboxIds"])==1 and all(row["mailboxIds"].values()))
+            kw={k.lower():v for k,v in row["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
+            found[sig(n,h,next(iter(row["mailboxIds"])),kw,row["receivedAt"])].append(row["id"])
     out=[]
     for e in entries:
         key=sig(e["size"],e["sha256"],e["mailboxId"],e["keywords"],e["receivedAt"])

@@ -20,7 +20,7 @@ jobs:
       - name: Synthetic snapshot, crypto, immutable completion and failure gates
         run: |
           set -euo pipefail
-          python3 -m py_compile hostei/domain/state_backup.py hostei/domain/test_state_backup.py
+          python3 -m py_compile hostei/domain/state_backup.py hostei/domain/state_reader.py hostei/domain/test_state_backup.py
           python3 -m unittest discover -s hostei/domain -p test_state_backup.py -v
   exact-webmail-no-network:
     runs-on: ubuntu-latest
@@ -61,10 +61,11 @@ jobs:
           docker volume create hbox-state-synthetic-source
           docker run -d --name hbox-state-source --network none --user 1001:0 --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=127.0.0.1 -e 'APP_NAME=HBox AI' -e COOKIE_SECURE=true -e NO_THIRD_PARTY_TRAFFIC=true -e BULWARK_UPDATE_CHECK=off -e BULWARK_TELEMETRY=off -e JMAP_SERVER_URL=http://127.0.0.1:18080 -e STALWART_FEATURES=true -e ALLOW_CUSTOM_JMAP_ENDPOINT=false -e SESSION_SECRET_FILE=/run/secrets/hboxai-session.key -v "$d/session.key:/run/secrets/hboxai-session.key:ro" -v hbox-state-synthetic-source:/app/data hostei-webmail:hboxai-464efb132f08
           for i in $(seq 1 40); do
-            if docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then break; fi
+            if docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/api/health/live").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then break; fi
             sleep 1
           done
           docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/").then(async r=>process.exit(r.ok&&(await r.text()).includes("HBox AI")?0:1)).catch(()=>process.exit(1))'
+          docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(async r=>{const j=await r.json();const c=j.checks;process.exit(r.status===503&&c.config==="ok"&&c.store==="ok"&&c.dataDirs==="ok"&&c.stalwart==="fail"?0:1)}).catch(()=>process.exit(1))'
           docker inspect hbox-state-source --format '{{.State.StartedAt}}' > "$d/source.started"
           vol="$(docker volume inspect hbox-state-synthetic-source --format '{{.Mountpoint}}')"
           sudo env PYTHONPATH="$GITHUB_WORKSPACE/hostei/domain" HBOX_FIXTURE_ROOT="$vol" HBOX_FIXTURE_DIR="$d" python3 - <<'PY'
@@ -83,16 +84,17 @@ jobs:
           print("EXACT_REAL_STATE_RESTORE_BYTES_PASS",count)
           PY
           test "$(docker inspect hbox-state-source --format '{{.State.StartedAt}}')" = "$(cat "$d/source.started")"
-          docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
+          docker exec hbox-state-source node -e 'fetch("http://127.0.0.1:3000/api/health/live").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
           sudo chown -R 1001:0 "$d/restored"
           docker run -d --name hbox-state-restored --network none --user 1001:0 --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=127.0.0.1 -e 'APP_NAME=HBox AI' -e COOKIE_SECURE=true -e NO_THIRD_PARTY_TRAFFIC=true -e BULWARK_UPDATE_CHECK=off -e BULWARK_TELEMETRY=off -e JMAP_SERVER_URL=http://127.0.0.1:18080 -e STALWART_FEATURES=true -e ALLOW_CUSTOM_JMAP_ENDPOINT=false -e SESSION_SECRET_FILE=/run/secrets/hboxai-session.key -v "$d/session.key:/run/secrets/hboxai-session.key:ro" -v "$d/restored:/app/data" hostei-webmail:hboxai-464efb132f08
           for i in $(seq 1 40); do
-            if docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then break; fi
+            if docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/api/health/live").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then break; fi
             sleep 1
           done
-          docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
+          docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/api/health/live").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
           docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/").then(async r=>process.exit(r.ok&&(await r.text()).includes("HBox AI")?0:1)).catch(()=>process.exit(1))'
           test "$(docker inspect hbox-state-source --format '{{.State.StartedAt}}')" = "$(cat "$d/source.started")"
+          docker exec hbox-state-restored node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(async r=>{const j=await r.json();const c=j.checks;process.exit(r.status===503&&c.config==="ok"&&c.store==="ok"&&c.dataDirs==="ok"&&c.stalwart==="fail"?0:1)}).catch(()=>process.exit(1))'
           echo EXACT_HBOX_ISOLATED_RESTORE_AND_SOURCE_UNINTERRUPTED_PASS
       - name: Cleanup only named synthetic fixture
         if: always()

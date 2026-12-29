@@ -30,6 +30,7 @@ MAX_SEALED = MAX_SHARD + 16384
 MAX_ROOT = 1024**2
 MAX_SHARDS = 4096
 MAX_LOGICAL = 5 * 1024**3
+MAX_PARTS = 512
 MAX_RECORDS = 1_000_000   # Prototype bound; not a live policy change.
 MAX_LINE = 256 * 1024
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -131,7 +132,7 @@ class Item:
 
 def validate_item(d):
     exact_fields(d, ("kind","key","source_version","size"), "item_fields")
-    need(d["kind"] in KINDS and safe_path(d["key"]) and opaque_version(d["source_version"])
+    need(isinstance(d["kind"],str) and d["kind"] in KINDS and safe_path(d["key"]) and opaque_version(d["source_version"])
          and type(d["size"]) is int and 0 < d["size"] <= MAX_LOGICAL, "item_invalid")
     if d["kind"] == "blob":
         need(d["key"].startswith("production/"), "blob_scope")
@@ -326,7 +327,7 @@ def validate_record(record, item, prefix, mode, horizon, part_size):
     need(record["item"]==item and check_digest(record["sha256"]),"record_identity")
     parts=record["parts"]
     count=(item["size"] + part_size-1)//part_size
-    need(isinstance(parts,list) and len(parts)==count,"missing_or_extra_part")
+    need(0<count<=MAX_PARTS and isinstance(parts,list) and len(parts)==count,"missing_or_extra_part")
     refs=[]
     for i,d in enumerate(parts):
         ref=Ref.parse(d,prefix,mode,horizon,part_size)
@@ -343,14 +344,28 @@ def reuse_from_catalog(item,catalog,store,prefix,mode,horizon,part_size):
     if old is None:
         return None
     try:
-        refs=validate_record(old,item,prefix,mode,horizon,part_size)
-        for ref in refs:
+        # The prior signed checkpoint may have a shorter original horizon.
+        # Accept only the same pinned object/version/hash and independently
+        # re-prove *actual* lock for today's horizon. No extension on writer.
+        parts=old.get("parts")
+        need(isinstance(parts,list) and 0<len(parts)<=MAX_PARTS,"catalog_parts")
+        fresh=[]
+        for d in parts:
+            need(isinstance(d,dict) and isinstance(d.get("retain_until"),str),"catalog_ref")
+            ref=Ref.parse(d,prefix,mode,d["retain_until"],part_size)
             proof_exact(store,ref,mode,horizon)
+            p=store.prove(ref.key,ref.version)
+            updated=ref.document()
+            updated["retain_until"]=p["retain_until"]
+            fresh.append(updated)
+        record=dict(item=old.get("item"),sha256=old.get("sha256"),parts=fresh)
+        validate_record(record,item,prefix,mode,horizon,part_size)
     except GateError:
         return None
-    return old
+    return record
 
 def copy_item(spec,item,source,store,prefix,seq,mode,horizon,part_size):
+    need((item["size"]+part_size-1)//part_size<=MAX_PARTS,"source_part_count_limit")
     observed,stream=source.read(spec)
     with closing(stream):
         need(observed==item["source_version"],"source_exact_version")

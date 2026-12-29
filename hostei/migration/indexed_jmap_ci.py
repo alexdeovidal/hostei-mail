@@ -1,6 +1,7 @@
 """Real exact-runtime fixture for resumable indexed migration with scoped key."""
 import hashlib,http.client,os,pathlib,sqlite3,tempfile
 from indexed_jmap_runner import batch,schema
+from indexed_jmap_batch import batch_new
 from source_stream_contract import Source,BLOCK
 from jmap_stream_ci import Jmap,guard_path,check
 
@@ -56,5 +57,20 @@ def main():
             rows=client.call("Email/query",{"filter":{"inMailbox":boxes[account]}})["ids"]
             expected={x[0] for x in journal.execute("SELECT destination_id FROM receipts WHERE account=? AND state='verified'",(account,))}
             check(set(rows)==expected and len(rows)==len(expected),"multiplicity")
-        print("PASS indexed runner: exact MIME, flags, repeat, delta, no duplicate records.")
+        for account,client in clients.items():
+            names=["bulk"+str(i) for i in range(12)]
+            for name in names:add(account,name)
+            db.commit()
+            ids=[x[0] for x in db.execute("SELECT rowid FROM source_index WHERE logical_folder=? AND message_key LIKE 'bulk%' ORDER BY rowid",(account,))]
+            check(len(ids)==12,"bulk fixture count")
+            n,sz=batch_new(journal,s,ids,client,boxes,{})
+            check(n==12 and sz==12*len(raw),"bulk verification")
+            expected={x[0] for x in journal.execute("SELECT destination_id FROM receipts WHERE account=? AND state='verified'",(account,))}
+            rows=client.call("Email/query",{"filter":{"inMailbox":boxes[account]}})["ids"]
+            check(set(rows)==expected and len(rows)==len(expected),"bulk multiplicity")
+            try:batch_new(journal,s,ids,client,boxes,{})
+            except Exception:pass
+            else:raise RuntimeError("bulk repeat was not rejected")
+            check(set(client.call("Email/query",{"filter":{"inMailbox":boxes[account]}})["ids"])==expected,"bulk repeat changed IDs")
+        print("PASS indexed runner: exact MIME, flags, repeat, delta, no duplicate records, multi-import 12x2 verified.")
 if __name__=="__main__":main()

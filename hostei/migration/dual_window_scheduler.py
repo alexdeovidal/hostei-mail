@@ -46,7 +46,7 @@ def bounded_plan(source,j,account,boxes,custom,cursor,max_count,max_bytes):
         chosen.append(rid);used+=size;last=rid
     return {"ids":chosen,"bytes":used,"next_cursor":last,"deferred":deferred,"end":not rows}
 
-def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None):
+def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None,stop_requested=lambda:False):
     validate_policy(policy);require(len(factories)==2 and cleanup is not None,"exactly two lane factories and cleanup callback")
     start=clock();work_end=start+policy["work_seconds"];drain_end=work_end+policy["drain_seconds"]
     pools=[ThreadPoolExecutor(max_workers=1) for _ in factories]
@@ -57,6 +57,8 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None):
         ids=[p.submit(l.preflight).result() for p,l in zip(pools,lanes)]
         require(len(set(ids))==2,"same destination account twice")
         while clock()+policy["send_margin"]<work_end and count<policy["max_messages"] and total<policy["max_bytes"]:
+            # Boundary only: all previous futures and count checks finished.
+            if stop_requested():status="STOP_REQUESTED";break
             limit=policy["pilot_count"] if wave==0 else policy["regular_count"] if wave<3 else policy["ramp_count"]
             byte_limit=policy["pilot_bytes"] if wave==0 else policy["regular_bytes"]
             plans=[];reserved_count=reserved_bytes=0;progress=False
@@ -85,6 +87,7 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None):
                 if progress:continue
                 status="INDEX_END_OR_BUDGET";break
             require(clock()+policy["send_margin"]<work_end,"deadline crossed during preflight")
+            if stop_requested():status="STOP_REQUESTED";break
             pending=[(k,plan,pools[k].submit(lanes[k].send,plan)) for k,plan in plans]
             failure=False
             # Wait for both in-flight operations before another wave; a

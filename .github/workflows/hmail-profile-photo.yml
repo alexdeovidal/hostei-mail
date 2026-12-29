@@ -1,0 +1,26 @@
+name: Hmail private profile photo - isolated tests
+on:
+  push:
+    branches: [hmail-profile-photo]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      SENTRYCLI_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run --no-isolate lib/__tests__/hmail-profile-photo.test.ts lib/__tests__/jmap-bulwark-metadata.test.ts components/ui/__tests__/avatar-plugin-resolve.test.tsx components/ui/__tests__/avatar-sample-photos.test.tsx
+      - run: npm run test:translations
+      - run: bash hostei/build-visual-demo.sh

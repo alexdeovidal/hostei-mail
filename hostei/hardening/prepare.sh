@@ -52,8 +52,8 @@ docker cp "$container:/etc/group" "$ctx/group"
 docker cp "$container:/etc/ssl/certs/ca-certificates.crt" "$p/ca.crt"
 docker rm "$container"
 test "$(grep -c 'BEGIN CERTIFICATE' "$p/ca.crt")" -gt 50
-! grep -Eq '(^stalwart:|^[^:]*:[^:]*:2000:)' "$ctx/passwd"
-! grep -Eq '(^stalwart:|^[^:]*:[^:]*:2000:)' "$ctx/group"
+if grep -Eq '(^stalwart:|^[^:]*:[^:]*:2000:)' "$ctx/passwd"; then echo 'UID conflict'; exit 1; fi
+if grep -Eq '(^stalwart:|^[^:]*:[^:]*:2000:)' "$ctx/group"; then echo 'GID conflict'; exit 1; fi
 printf '\nstalwart:x:2000:2000:Hostei Mail:/var/lib/stalwart:/sbin/nologin\n' >> "$ctx/passwd"
 printf '\nstalwart:x:2000:\n' >> "$ctx/group"
 touch "$ctx/config/.keep" "$ctx/data/.keep"
@@ -62,7 +62,7 @@ cp hostei/hardening/Dockerfile "$out/evidence/Dockerfile.hardened"
 docker build --platform linux/amd64 --build-arg BASE="$base" -t hostei-stalwart:hardened-candidate "$ctx"
 # Loader --list is the distroless equivalent of ldd, cannot rely on shell scripts.
 docker run --rm --entrypoint /lib64/ld-linux-x86-64.so.2 hostei-stalwart:hardened-candidate --list /usr/local/bin/stalwart | tee "$out/evidence/hardened-ldd.txt"
-! grep -q 'not found' "$out/evidence/hardened-ldd.txt"
+if grep -q 'not found' "$out/evidence/hardened-ldd.txt"; then exit 1; fi
 new=$(docker create hostei-stalwart:hardened-candidate)
 docker cp "$new:/usr/local/bin/stalwart" "$p/hardened-binary"
 docker rm -v "$new"

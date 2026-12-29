@@ -214,7 +214,7 @@ def stable_receipt(account,mailbox,uidv,uid):
     return "imap_"+hashlib.sha256(json.dumps([account,mailbox,uidv,uid],separators=(",",":")).encode()).hexdigest()
 def verify_uid(i,path,e,uidv,uid):
     return verify_uids(i,path,[(e,uidv,uid)])
-def verify_uids(i,path,records):
+def verify_uids(i,path,records,refresh=True):
     # EXAMINE + bounded UID FETCH set; preserves flags and cuts command count.
     require(fixture_uidreadback() and 1<=len(records)<=8)
     uidvs={v for _,v,_ in records};require(len(uidvs)==1)
@@ -242,6 +242,11 @@ def verify_uids(i,path,records):
         elif isinstance(row,bytes):
             require(literals and len(row)<=4096);literals[-1][0]+=b" "+row
         else:require(row is None)
+    if len(literals)!=len(records) and refresh:
+        # Selected mailbox view may be stale after concurrent APPEND. Refresh
+        # only the read-only view once and repeat the exact UID fetch, never APPEND.
+        i._fixture_selected=None
+        return verify_uids(i,path,records,refresh=False)
     require(len(literals)==len(records))
     found=set()
     for h,data in literals:

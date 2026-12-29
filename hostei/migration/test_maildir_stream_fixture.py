@@ -61,6 +61,15 @@ class TestStream(unittest.TestCase):
         with p.open("wb") as f:f.truncate(MAX+1)
         with self.assertRaises(Rejected):run(self.root,self.job,self.target)
         self.assertEqual(0,len(self.target.keys()))
+    def test_large_mime_local_only(self):
+        path=self.root/"one"/"inbox"/"new"/"large"
+        with path.open("wb") as f:
+            f.write(b"Subject: synthetic large\r\n\r\n")
+            for i in range(105): f.write(b"z"*BLOCK)
+        os.utime(path,(1700000000,1700000000))
+        self.assertEqual({"new":5},run(self.root,self.job,self.target))
+        self.target.verify()
+        self.assertGreater(self.target.db.execute("SELECT max(size) FROM objects").fetchone()[0],104_151_692)
     def test_wrong_pin(self):
         pin=inspect_job(self.job);pin["destination"]="fixture://other"
         with self.assertRaises(Rejected):FixtureTarget(self.path,pin)

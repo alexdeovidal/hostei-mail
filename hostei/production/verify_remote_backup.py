@@ -16,6 +16,7 @@ from online_backup import GateError,need,private_file,make_s3,now,MOTOR_ID
 APPROVED_WEB_IDS=frozenset((
     "sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c",
     "sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f",
+    "sha256:eb2aea6e671888691f9f9f342cd1b82f66ccb67e75c6730c55c2bbb0e34be860",
 ))
 
 def verify_image_ids(ids):

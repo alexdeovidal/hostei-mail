@@ -94,6 +94,7 @@ jobs:
           p.write_text(chr(10).join(json.dumps(x) for x in rows)+chr(10))
           PY
           "$cli" apply --file "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" --quiet
+          "$cli" get Imap --json
           docker restart hostei-migration-dest
           wait_http
       - name: Scoped HTTPS envelope via local IMAP TLS

@@ -63,15 +63,22 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
     def storage_reserve(self,count):
         if self.storage is None:return None
         from autonomous_storage_guard import ScanRequired,WindowStopped
-        deadline=time.monotonic()+10
+        deadline=time.monotonic()+45
+        waited=False
         while True:
             try:
                 self.health.admit()
-                return self.storage.reserve(count)
+                result=self.storage.reserve(count)
+                if waited:print("SYNTHETIC_STORAGE_WAIT_RESUMED",self.storage.synthetic_snapshot(),flush=True)
+                return result
             except ScanRequired:
                 # Bounded prior to payload/APPEND; do not send another request
                 # or retry APPEND. Wait for a post-drain complete scan.
-                if time.monotonic()>=deadline or time.time()>=self.cfg["work_until"]:
+                if not waited:
+                    print("SYNTHETIC_STORAGE_WAIT",self.storage.synthetic_snapshot(),flush=True)
+                    waited=True
+                if time.monotonic()>=deadline or time.time()+180>=self.cfg["work_until"]:
+                    print("SYNTHETIC_STORAGE_WAIT_EXPIRED",self.storage.synthetic_snapshot(),flush=True)
                     try:self.storage.abort()
                     except WindowStopped:raise ValueError("storage wait rejected")
                 time.sleep(.1)
@@ -86,6 +93,8 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         from autonomous_storage_guard import WindowStopped
         try:self.storage.release(ticket,success=success)
         except WindowStopped:pass # existing failure still propagates; sticky stop
+        finally:
+            print("SYNTHETIC_STORAGE_RELEASE",self.storage.synthetic_snapshot(),flush=True)
     def server_close(self):
         if self.health is not None:self.health.close()
         super().server_close()

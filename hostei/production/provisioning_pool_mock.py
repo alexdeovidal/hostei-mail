@@ -76,14 +76,16 @@ def validate_slot(slot,when):
     return slot
 
 class Pool:
-    def __init__(self,path,custodian):
+    def __init__(self,path,custodian,fixture_sequential_http=False):
         self.path=Path(path);self.custodian=custodian
         s=self.path.parent.lstat();need(stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid() and s.st_mode&0o077==0,"private_directory")
         if self.path.exists():
             s=self.path.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and s.st_mode&0o077==0,"private_database")
         else:
             fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_WRONLY,0o600);os.close(fd)
-        self.db=sqlite3.connect(self.path,timeout=10,isolation_level=None)
+        # Optional cross-thread handoff only for the single-threaded loopback
+        # test server. No concurrent shared connection in production.
+        self.db=sqlite3.connect(self.path,timeout=10,isolation_level=None,check_same_thread=not fixture_sequential_http)
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript("""

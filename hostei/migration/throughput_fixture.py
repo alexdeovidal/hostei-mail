@@ -7,14 +7,16 @@ from envelope_job import plan
 from envelope_sender import send_new
 from jmap_stream_ci import check
 
-def mime(i):
+def mime(i,seed):
     # Deliberate exact duplicates plus varied deterministic attachments and
     # printable bodies. No real user data. Typical ~100KiB with larger tails.
     n=i-1 if i%31==30 else i
-    rng=random.Random(n+100)
-    payload_size=768*1024 if n%20==0 else 192*1024 if n%5==0 else 24*1024
+    rng=random.Random(n+seed)
+    # Realistic varied volume: mostly small, medium attachments and sparse
+    # 2/6 MiB tails. All synthetic deterministic bytes. Distinct account/round seed.
+    payload_size=6*1024*1024 if n%127==0 else 2*1024*1024 if n%53==0 else 768*1024 if n%20==0 else 192*1024 if n%5==0 else 24*1024
     payload=base64.encodebytes(rng.randbytes(payload_size)).replace(b"\n",b"\r\n")
-    return (f"From: synthetic@example.org\r\nTo: synthetic@example.org\r\nSubject: Scale fixture {n}\r\nMessage-ID: <scale-{n}@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=fixture\r\n\r\n"
+    return (f"From: synthetic@example.org\r\nTo: synthetic@example.org\r\nSubject: Scale fixture {seed}-{n}\r\nMessage-ID: <scale-{seed}-{n}@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=fixture\r\n\r\n"
            "--fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic scale benchmark.\r\n"
            "--fixture\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=synthetic.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n").encode()+payload+b"--fixture--\r\n"
 
@@ -34,7 +36,7 @@ class FixtureLane:
             key=f"scale-{i:08d}"
             flags="" if state=="new" else ("S","RS","F","Sa","D","")[i%6]
             file=root/folder/state/(key+(":2,"+flags if state=="cur" else ""))
-            data=mime(i)
+            data=mime(i,int(hashlib.sha256(account.encode()).hexdigest()[:12],16))
             file.write_bytes(data);stamp=1609459200+i*17;os.utime(file,(stamp,stamp))
             st=file.stat()
             idx.execute("INSERT INTO source_index VALUES(?,?,?,?,?,?,?,?)",(str(file.relative_to(root)),folder,key,state,st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev))
@@ -78,27 +80,35 @@ class FixtureLane:
         self.source.db.close();self.idx.close();j.close();self.closed=True
 
 def benchmark(p,alice,bob,c,cb,docker,total):
-    check(os.getenv("GITHUB_ACTIONS")=="true" and total in (1024,10240,102400),"fixture only")
+    check(os.getenv("GITHUB_ACTIONS")=="true" and total in (1024,10240),"fixture only")
     p=p/"throughput";p.mkdir()
-    maps=[]
-    for name,admin in (("alice",alice),("bob",bob)):
-        parent=admin.mailbox("Scale parent "+name)
-        child=admin.call("Mailbox/set",{"create":{"x":{"name":"Scale arquivos & 2023","parentId":parent,"isSubscribed":True},"y":{"name":"Scale empty","parentId":parent,"isSubscribed":False}}})["created"]
-        maps.append({name:parent,name+"/.Nested":child["x"]["id"]})
-        expected={child["x"]["id"]:True,child["y"]["id"]:False}
-        rows=admin.call("Mailbox/get",{"ids":list(expected)})["list"]
-        check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
     from dual_window_scheduler import run,POLICY
-    before=time.monotonic();lanes=[]
-    def factory(account,client,box):
-        lane=FixtureLane(p,account,client,box,total//2);lanes.append(lane);return lane
-    # This callback confirms local source closure only, not target cleanup.
-    # Outer fixture separately destroys every actual key and tests revocation;
-    # job fails if that target cleanup is not proved.
-    out=run([lambda:factory("alice",c,maps[0]),lambda:factory("bob",cb,maps[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes))
+    # Keep the SAME gateway process across two bounded 5,120-message rounds.
+    # Each round independently maintains the production 10k/4GiB cap.
+    rounds=2 if total==10240 else 1
+    check(total%rounds==0 and total//rounds<=POLICY["max_messages"],"fixture round cap")
+    before=time.monotonic();aggregate=bytes_total=waves=0
+    for round_no in range(rounds):
+        maps=[];names=[]
+        for name,admin in (("alice",alice),("bob",bob)):
+            logical=f"{name}-r{round_no}";names.append(logical)
+            parent=admin.mailbox("Scale parent "+logical)
+            child=admin.call("Mailbox/set",{"create":{"x":{"name":"Scale arquivos & 2023","parentId":parent,"isSubscribed":True},"y":{"name":"Scale empty","parentId":parent,"isSubscribed":False}}})["created"]
+            maps.append({logical:parent,logical+"/.Nested":child["x"]["id"]})
+            expected={child["x"]["id"]:True,child["y"]["id"]:False}
+            rows=admin.call("Mailbox/get",{"ids":list(expected)})["list"]
+            check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
+        lanes=[]
+        def factory(account,client,box):
+            lane=FixtureLane(p,account,client,box,total//rounds//2);lanes.append(lane);return lane
+        # Outer fixture independently revokes keys after both rounds.
+        out=run([lambda:factory(names[0],c,maps[0]),lambda:factory(names[1],cb,maps[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes))
+        check(out["status"]=="INDEX_END_OR_BUDGET" and out["verified"]==total//rounds and out["errors"]==0,"scheduler exact workload")
+        aggregate+=out["verified"];bytes_total+=out["bytes"];waves+=out["waves"]
+        print("MEMORY_STRESS_ROUND_VERIFIED",round_no,aggregate,bytes_total,waves,flush=True)
     elapsed=time.monotonic()-before
-    check(out["status"]=="INDEX_END_OR_BUDGET" and out["verified"]==total and out["errors"]==0,"scheduler exact workload")
-    print("WINDOW_SCHEDULER_VERIFIED",out["verified"],"BYTES",out["bytes"],"WAVES",out["waves"],"SECONDS",round(elapsed,3),flush=True)
+    check(aggregate==total,"stress aggregate")
+    print("WINDOW_SCHEDULER_VERIFIED",aggregate,"BYTES",bytes_total,"WAVES",waves,"SECONDS",round(elapsed,3),flush=True)
     # Real gateway ledger integrity across both accounts, excluding deliberate
     # earlier negative pending fixture. All benchmark rows have actual APPENDUID.
     out=docker("exec","hostei-fixture-gateway","python","-c","import sqlite3; c=sqlite3.connect('/run/migration-ledger/receipts.sqlite'); print(c.execute(\"SELECT count(*) FROM envelope WHERE state='verified'\").fetchone()[0]); print(c.execute(\"SELECT count(*) FROM imap_receipt WHERE uidvalidity IS NOT NULL AND uid IS NOT NULL\").fetchone()[0])")

@@ -1,5 +1,6 @@
 """Exact hardened fixture behind isolated source-IP TLS gateway."""
 import datetime,hashlib,http.client,io,json,os,pathlib,ssl,subprocess,tempfile,time,urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from jmap_stream_ci import Jmap,CAP,check
 from scoped_key_ci import raw,method,create
 
@@ -77,6 +78,19 @@ def main():
             folder=c.mailbox("TLS gateway fixture");data=b"Subject: fixture\r\n\r\n"+b"x"*(1024*1024)
             mid=c.import_msg(folder,io.BytesIO(data),len(data),1700000000,'[]')
             check(c.digest(mid)==hashlib.sha256(data).hexdigest(),"readback digest mismatch")
+            # Four independent TLS sockets, same read-only client object. Each
+            # stream still uses the isolated per-account token and exact peer.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                blobs=list(pool.map(lambda _:json.loads(c.request("POST",c.upload,headers={"Content-Type":"message/rfc822"},stream=io.BytesIO(data),length=len(data))),range(4)))
+            check(all(b["size"]==len(data) for b in blobs),"parallel upload size")
+            created=c.call("Email/import",{"emails":{str(i):{"blobId":b["blobId"],"mailboxIds":{folder:True},"keywords":{},"receivedAt":"2023-11-14T22:13:20Z"} for i,b in enumerate(blobs)}})["created"]
+            mids=[v["id"] for v in created.values()]
+            check(len(set(mids))==4,"parallel distinct message IDs")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                sums=list(pool.map(c.digest,mids))
+            check(sums==[hashlib.sha256(data).hexdigest()]*4,"parallel exact wire readback")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder}})["ids"])==5,"parallel multiplicity")
+            print("PASS four parallel pinned TLS uploads and exact MIME readbacks")
             def bad_method(name,args):
                 body=json.dumps({"using":CAP,"methodCalls":[[name,args,"c"]]}).encode()
                 check(c.bad("/jmap/",body)==403,"forbidden method got through")

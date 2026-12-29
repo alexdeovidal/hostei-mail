@@ -183,3 +183,41 @@ def match_created(client,entries,ids):
         require(found[key]);found[key].sort();out.append(found[key].pop(0))
     require(all(not x for x in found.values()) and len(set(out))==len(out))
     return out
+
+def fixture_uidreadback():
+    import os
+    return os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and os.getenv("HOSTEI_FIXTURE_UIDREADBACK")=="true"
+def stable_receipt(account,mailbox,uidv,uid):
+    import json
+    return "imap_"+hashlib.sha256(json.dumps([account,mailbox,uidv,uid],separators=(",",":")).encode()).hexdigest()
+def verify_uid(i,path,e,uidv,uid):
+    # EXAMINE (read-only) and BODY.PEEK preserve original flags. The UID tuple
+    # remains stable across JMAP thread merges; no reliance on compound IDs.
+    require(fixture_uidreadback() and uidv.isdigit() and uid.isdigit())
+    t,_=i.select(i._quote(path),readonly=True);require(t=="OK")
+    values=i.response("UIDVALIDITY")[1]
+    require(len(values)==1 and values[0]==uidv.encode())
+    t,rows=i.uid("FETCH",uid,"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")
+    require(t=="OK")
+    literals=[row for row in rows if isinstance(row,tuple)]
+    require(len(literals)==1)
+    h,data=literals[0];require(type(data)==bytes and len(data)==e["size"] and hashlib.sha256(data).hexdigest()==e["sha256"])
+    # Some servers place metadata after the literal; join only protocol suffix,
+    # never payload or unbounded additional data.
+    tail=b" ".join(row for row in rows if isinstance(row,bytes))
+    h=h+b" "+tail
+    u=re.search(rb"(?:^|[ (])UID (\d+)(?:[ )]|$)",h)
+    sz=re.search(rb"(?:^|[ (])RFC822\.SIZE (\d+)(?:[ )]|$)",h)
+    dt=re.search(rb'INTERNALDATE "([^"]+)"',h)
+    require(u and u.group(1)==uid.encode() and sz and int(sz.group(1))==e["size"] and dt)
+    stamp=datetime.datetime.strptime(dt.group(1).decode("ascii").strip(),"%d-%b-%Y %H:%M:%S %z").astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    require(stamp==e["receivedAt"])
+    mapping={"\\seen":"$seen","\\answered":"$answered","\\flagged":"$flagged","\\draft":"$draft"}
+    kws={}
+    for raw in imaplib.ParseFlags(h):
+        k=raw.decode("ascii").lower()
+        if k in ("\\recent","$hasattachment","$hasnoattachment"):continue
+        require(k in mapping or not k.startswith("\\"))
+        kws[mapping.get(k,k)]=True
+    require(kws==e["keywords"])
+    return stable_receipt("","",uidv,uid) # metadata proof; caller binds account+mailbox

@@ -190,10 +190,41 @@ def main():
             if os.getenv("HOSTEI_FIXTURE_TOTAL"):
                 from throughput_fixture import benchmark
                 benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
+            # New UID readback permissions are explicit. Exercise actual IMAP
+            # protocol negative cases inside synthetic isolated peer, not public.
+            probe_uid="""import json,sys
+sys.path.insert(0,'/')
+from envelope_receiver import LocalJmap
+from local_imap_append import connect
+from imaplib import IMAP4
+cfg=json.load(open('/run/migration/config.json'))
+client=LocalJmap(cfg,'Bearer '+sys.stdin.read())
+i=connect(client,cfg)
+def denied(fn):
+    try:
+        t,_=fn()
+        assert t!='OK'
+    except IMAP4.error:pass
+try:
+    denied(lambda:i.select('INBOX',readonly=False))
+    t,_=i.select('INBOX',readonly=True);assert t=='OK'
+    denied(lambda:i.uid('STORE','1','+FLAGS','(\\Deleted)'))
+    denied(lambda:i.uid('COPY','1','INBOX'))
+    denied(lambda:i.expunge())
+    denied(lambda:i.create('forbidden-new-folder'))
+    denied(lambda:i.delete('INBOX'))
+finally:i.logout()
+print('PASS_READ_ONLY_IMAP_SCOPE')
+"""
+            result=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",probe_uid],input=secret.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            check(result.returncode==0 and b"PASS_READ_ONLY_IMAP_SCOPE" in result.stdout,"expanded readback credential permits mutation or no read-only scope")
+            print("PASS actual scoped IMAP read-only mutation denials",flush=True)
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
             check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
+            check(c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403),"revoked API keys still accepted")
+            print("PASS both temporary keys revoked and rejected through gateway",flush=True)
     finally:
         subprocess.run(["docker","logs","hostei-fixture-gateway"])
         subprocess.run(["docker","rm","-f","hostei-fixture-gateway"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

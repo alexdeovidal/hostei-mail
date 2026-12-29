@@ -44,7 +44,7 @@ para contornar a proteção.
   passou os dados 10k **e** a lista de negativas IMAP/revogação; o job 1k 2×8
   também passou. Um teste de 1k 2×4 flagrou view selecionada obsoleta, corrigida
   com uma única repetição EXAMINE/UID FETCH somente leitura, nunca de APPEND.
-  Nem todos os limites estão resolvidos.
+  Nem todos os limites estão resolvidos. O comparativo sustentado no mesmo CI passou: 10.240 msgs / 1.245.655.128 bytes, 2×8 APPEND individual 310,280 s = 33,002/s, 2×4 MULTIAPPEND 99,719 s = 102,689/s, ambos com budget, provas exatas, negativas e revogação. Não confundir com rede S3.
 * [CI 52543672951](https://github.com/alexdeovidal/hostei-mail/actions/runs/52543672951)
   completou e passou ambos os jobs do motor exato usando Moto S3 isolado,
   versionado, blob encryption AES-256-GCM e verifyAfterWrite, atraso artificial
@@ -63,7 +63,7 @@ e 0 delete markers. O fixture deliberadamente contém MIME idênticos em duas
 contas, portanto o número de objetos não é o número de mensagens. As versões
 extras não provam perda nem corrupção: a multiplicidade de mensagens foi
 verificada pelo motor. Cada blob real pode ter latência, tamanho e política
-diferentes; não prometer taxa ou prazo de produção a partir desses números.
+diferentes; não prometer taxa ou prazo de produção a partir desses números. O novo [job v2 162573766031](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545425093/job/162573766031) passou 1.024 mensagens no Moto com typed v2, negativas e revogação, 114,127 s = 8,972/s; 499 latest/970 versões/0 deletes. Comparativo 4×4 com corpus idêntico e teto agregado 64MiB em andamento.
 
 ## Achados e decisão técnica
 

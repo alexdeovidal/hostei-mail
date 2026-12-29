@@ -1,5 +1,8 @@
 """Exact hardened fixture behind isolated source-IP TLS gateway."""
-import datetime,hashlib,http.client,io,json,os,pathlib,ssl,struct,subprocess,tempfile,time,urllib.parse
+import datetime,hashlib,http.client,io,json,os,pathlib,ssl,sqlite3,struct,subprocess,tempfile,time,urllib.parse
+from envelope_sender import send_new
+from source_stream_contract import Source
+from indexed_jmap_runner import schema
 from concurrent.futures import ThreadPoolExecutor
 from jmap_stream_ci import Jmap,CAP,check
 from scoped_key_ci import raw,method,create
@@ -12,6 +15,7 @@ GATE="172.28.199.2"; BACKEND="172.28.199.3"; SOURCE="172.28.199.1"
 class GatewayClient(Jmap):
     def __init__(self,key,cert,aid):
         self.auth="Bearer "+key
+        self.hostname="mail.example.org";self.port=8443
         self.ctx=ssl.create_default_context(cafile=str(cert))
         self.session=json.loads(self.request("GET","/jmap/session"))
         self.aid=self.session["primaryAccounts"][CAP[1]]
@@ -20,6 +24,7 @@ class GatewayClient(Jmap):
         self.upload=urllib.parse.urlsplit(self.session["uploadUrl"].replace("{accountId}",aid)).path
     def conn(self):
         return http.client.HTTPSConnection(GATE,8443,timeout=30,context=self.ctx)
+    def connection(self):return self.conn()
     def request(self,method,path,body=None,headers=None,stream=None,length=None):
         c=self.conn()
         try:
@@ -112,6 +117,24 @@ def main():
             check(envelope([(18,data)],account=bob.aid)[0]==403,"wrong account accepted")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==21,"negative tests created data")
             print("PASS bounded envelope 16 files, duplicate MIME, exact readback, retry same IDs, wrong account and corrupt body refused")
+            source_root=p/"source";source_root.mkdir();(source_root/"alice"/"new").mkdir(parents=True)
+            idx=p/"source.sqlite";index=sqlite3.connect(idx)
+            index.execute("CREATE TABLE checkpoint(domain,status)")
+            index.execute("INSERT INTO checkpoint VALUES('fixture.example','INVENTORIED_ONLY')")
+            index.execute("CREATE TABLE source_index(relative_path TEXT PRIMARY KEY,logical_folder,message_key,storage_state,size_bytes,mtime_ns,inode,device)")
+            for i in range(12):
+                name="stream-"+str(i);file=source_root/"alice"/"new"/name;file.write_bytes(data);os.utime(file,(1700000000,1700000000))
+                st=file.stat();index.execute("INSERT INTO source_index VALUES(?,?,?,?,?,?,?,?)",(str(file.relative_to(source_root)),"alice",name,"new",st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev))
+            index.commit();source=Source(source_root,idx,"fixture.example",{"alice"});journal=sqlite3.connect(p/"source-receipts.sqlite");schema(journal)
+            ids=[x[0] for x in index.execute("SELECT rowid FROM source_index ORDER BY rowid")]
+            started=time.monotonic();n,sz=send_new(journal,source,ids,c,{"alice":folder},{},b"f"*32)
+            check((n,sz)==(12,12*len(data)),"sender totals")
+            check(journal.execute("SELECT count(*) FROM receipts WHERE state='verified'").fetchone()[0]==12,"sender receipt count")
+            try:send_new(journal,source,ids,c,{"alice":folder},{},b"f"*32)
+            except Exception:pass
+            else:raise RuntimeError("sender replay not rejected")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==33,"sender repeat changed count")
+            print("PASS actual bounded indexed source sender -> pinned TLS -> local JMAP: %d bytes/%d messages in %.3fs"%(sz,n,time.monotonic()-started))
             def bad_method(name,args):
                 body=json.dumps({"using":CAP,"methodCalls":[[name,args,"c"]]}).encode()
                 check(c.bad("/jmap/",body)==403,"forbidden method got through")

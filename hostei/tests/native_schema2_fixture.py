@@ -13,6 +13,7 @@ from email.message import EmailMessage
 
 import boto3
 import imaplib
+import ipaddress
 import re
 import sys
 import io
@@ -34,7 +35,7 @@ ENV=dict(os.environ,STALWART_URL="http://127.0.0.1:18080",
          STALWART_USER="admin",STALWART_PASSWORD="bootstrap-secret")
 BASE=["docker","run","-d","--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges",
       "--read-only","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777","--sysctl","net.ipv4.ip_unprivileged_port_start=0"]
-PORTS=["-p","127.0.0.1:18080:8080","-p","127.0.0.1:1025:587","-p","127.0.0.1:1143:143"]
+PORTS=[] # No published ports on fixture containers; host accesses internal bridge IP.
 SOURCE_BUCKET="hostei-native-source"
 RESTORE_BUCKET="hostei-native-restored"
 
@@ -44,8 +45,21 @@ def run(*args,**kw):
 def cli(*args,**kwargs):
     return run(*(CLI+list(args)),env=ENV,**kwargs)
 
+def internal_ip(name,network):
+    info=json.loads(subprocess.check_output(["docker","network","inspect",network],text=True))[0]
+    assert info["Internal"] is True
+    nets=json.loads(subprocess.check_output(["docker","inspect",name,"--format","{{json .NetworkSettings.Networks}}"],text=True))
+    address=nets[network]["IPAddress"]
+    assert ipaddress.IPv4Address(address) in ipaddress.IPv4Network("172.16.0.0/12")
+    return address
+
+def set_runtime(name,network):
+    global HOST
+    HOST=internal_ip(name,network)
+    ENV["STALWART_URL"]="http://"+HOST+":8080"
+
 def ready(user="alice@example.org",pw="test-pass-123"):
-    return subprocess.run(["curl","-fsS","-u",user+":"+pw,"http://127.0.0.1:18080/jmap/session"],
+    return subprocess.run(["curl","-fsS","-u",user+":"+pw,ENV["STALWART_URL"]+"/jmap/session"],
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
 
 def restart(name):
@@ -54,9 +68,10 @@ def restart(name):
 
 def s3(bucket,network,moto_name,credential):
     run("docker","run","-d","--name",moto_name,"--network",network,"--network-alias","hostei-moto",
-        "-p","127.0.0.1:5000:5000","ghcr.io/getmoto/motoserver:5.1.18")
-    repeat_until(lambda:subprocess.run(["curl","-fsS","http://127.0.0.1:5000/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
-    client=boto3.client("s3",endpoint_url="http://127.0.0.1:5000",region_name="us-east-1",
+        "ghcr.io/getmoto/motoserver:5.1.18")
+    endpoint="http://"+internal_ip(moto_name,network)+":5000"
+    repeat_until(lambda:subprocess.run(["curl","-fsS",endpoint+"/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
+    client=boto3.client("s3",endpoint_url=endpoint,region_name="us-east-1",
         aws_access_key_id=credential,aws_secret_access_key="synthetic-"+credential,
         config=boto3.session.Config(s3={"addressing_style":"path"}))
     client.create_bucket(Bucket=bucket)
@@ -90,7 +105,7 @@ def send(marker,attachment):
     msg["From"],msg["To"],msg["Subject"]=SENDER,RECIPIENT,marker
     msg.set_content("Mensagem fictícia: "+marker)
     msg.add_attachment(attachment,maintype="application",subtype="octet-stream",filename="teste.bin")
-    with smtplib.SMTP(HOST,1025,timeout=30) as smtp:
+    with smtplib.SMTP(HOST,587,timeout=30) as smtp:
         smtp.login(SENDER,PW)
         assert not smtp.send_message(msg)
     verify_message(repeat_until(lambda:locate_message(marker)),marker,attachment)
@@ -106,6 +121,7 @@ def boot_fresh():
         ["-e","STALWART_RECOVERY_ADMIN=admin:bootstrap-secret",
          "-v","hostei-native-source-data:/var/lib/stalwart","-v","hostei-native-source-config:/etc/stalwart",
          "-v",str(KEYS)+":/keys:ro","-v",str(BACKUP)+":/backup",IMAGE]))
+    set_runtime("hostei-native-source","hostei-native-source-net")
     repeat_until(lambda:ready("admin","bootstrap-secret"),seconds=120)
     cli("apply","--file","integration/stalwart/plan-bootstrap.ndjson","--quiet")
     run("docker","restart","hostei-native-source")
@@ -164,19 +180,21 @@ def pin_inventory(source):
     assert items
     return sorted(items,key=lambda x:x.key)
 
-def fixture_client(port,role):
-    return boto3.client("s3",endpoint_url=f"http://127.0.0.1:{port}",region_name="us-east-1",
+def fixture_client(endpoint,role):
+    return boto3.client("s3",endpoint_url=endpoint,region_name="us-east-1",
                         aws_access_key_id="synthetic-"+role,aws_secret_access_key="synthetic-"+role,
                         config=Config(s3={"addressing_style":"path"},retries={"total_max_attempts":1,"mode":"standard"}))
 
 def separate_backup_moto():
     run("docker","network","create","--internal","hostei-native-schema2-backup-net")
     run("docker","run","-d","--name","hostei-native-schema2-backup-moto","--network","hostei-native-schema2-backup-net",
-        "-p","127.0.0.1:5001:5000","ghcr.io/getmoto/motoserver:5.1.18")
-    repeat_until(lambda:subprocess.run(["curl","-fsS","http://127.0.0.1:5001/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
-    c=fixture_client(5001,"setup")
+        "ghcr.io/getmoto/motoserver:5.1.18")
+    endpoint="http://"+internal_ip("hostei-native-schema2-backup-moto","hostei-native-schema2-backup-net")+":5000"
+    repeat_until(lambda:subprocess.run(["curl","-fsS",endpoint+"/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0)
+    c=fixture_client(endpoint,"setup")
     c.create_bucket(Bucket=BACKUP_BUCKET,ObjectLockEnabledForBucket=True)
     c.put_bucket_versioning(Bucket=BACKUP_BUCKET,VersioningConfiguration={"Status":"Enabled"})
+    return endpoint
 
 def create_cms_cert(name,root):
     cert=root/(name+".crt");key=root/(name+".pem")
@@ -190,14 +208,14 @@ def send_to(sender,recipient,marker,attachment):
     msg["From"],msg["To"],msg["Subject"]=sender,recipient,marker
     msg.set_content("Mensagem fictícia: "+marker)
     msg.add_attachment(attachment,maintype="application",subtype="octet-stream",filename="teste.bin")
-    with smtplib.SMTP(HOST,1025,timeout=30) as smtp:
+    with smtplib.SMTP(HOST,587,timeout=30) as smtp:
         smtp.login(sender,PW)
         assert not smtp.send_message(msg)
     result=repeat_until(lambda:mail_snapshot(recipient,"INBOX",marker))
     return result
 
 def mail_snapshot(user,folder,marker):
-    with imaplib.IMAP4(HOST,1143,timeout=10) as m:
+    with imaplib.IMAP4(HOST,143,timeout=10) as m:
         m.login(user,PW)
         assert m.select(folder,readonly=True)[0]=="OK"
         typ,ids=m.uid("search",None,"HEADER","Subject",marker)
@@ -214,7 +232,7 @@ def mail_snapshot(user,folder,marker):
         return (hashlib.sha256(raw).hexdigest(),len(raw),flags,date.group(1))
 
 def copy_flagged_folder(user,marker):
-    with imaplib.IMAP4(HOST,1143,timeout=10) as m:
+    with imaplib.IMAP4(HOST,143,timeout=10) as m:
         m.login(user,PW)
         assert m.create("Projeto-Fixture")[0]=="OK"
         assert m.subscribe("Projeto-Fixture")[0]=="OK"
@@ -231,7 +249,7 @@ def copy_flagged_folder(user,marker):
     return s
 
 def snapshot_folders(user):
-    with imaplib.IMAP4(HOST,1143,timeout=10) as m:
+    with imaplib.IMAP4(HOST,143,timeout=10) as m:
         m.login(user,PW)
         status,folders=m.list()
         status2,subscribed=m.lsub()
@@ -241,7 +259,8 @@ def snapshot_folders(user):
 class CheckpointSnapshot:
     """Only fixture: confirmed quiescent exact bucket Inventory before and
     after native checkpoint while source motor stays ready. For concurrent
-    production writes, must establish authoritative reference closure first."""
+    production writes, must establish authoritative reference closure and
+    prevent source version purge through verification first."""
     def __init__(self,source,known_blobs,local,original_pid):
         self.source,self.known_blobs,self.local,self.original_pid=source,known_blobs,local,original_pid
         self.local_items=[]
@@ -260,7 +279,10 @@ class CheckpointSnapshot:
     def guard(self,digest):
         if digest!=self.digest or not ready() or pid("hostei-native-source")!=self.original_pid:
             return False
-        if pin_inventory(self.source)!=self.known_blobs:
+        try:
+            if not all(self.source.prove_exact(i) for i in self.known_blobs):
+                return False
+        except Exception:
             return False
         return all(hash_file(self.local[i.kind,i.key])==i.source_version and
                    self.local[i.kind,i.key].stat().st_size==i.size for i in self.local_items)
@@ -331,7 +353,8 @@ def main():
     # Record final flags after COPY and explicit Seen/Flagged.
     alice=mail_snapshot("alice@example.org","INBOX",a)
     folders={u:snapshot_folders(u) for u in ("alice@example.org","bob@example.org")}
-    before_client=S3SourceReader(fixture_client(5000,"source-reader"),SOURCE_BUCKET,fixture=True)
+    source_endpoint=source.meta.endpoint_url
+    before_client=S3SourceReader(fixture_client(source_endpoint,"source-reader"),SOURCE_BUCKET,fixture=True,fixture_endpoint=source_endpoint)
     inventoried=pin_inventory(before_client)
     initial_pid=pid("hostei-native-source")
     began=time.monotonic()
@@ -362,15 +385,21 @@ def main():
     local["blob_key","blob-key.cms"]=create_cms_capsule(capsules/"blob-key.cms",blob_sealer,values["blob.key"])
     local["config_capsule","configuration.cms"]=create_cms_capsule(capsules/"configuration.cms",metadata_sealer,(ROOT/"original-config.json").read_bytes())
     snap=CheckpointSnapshot(before_client,inventoried,local,initial_pid)
-    separate_backup_moto()
-    writer=S3BackupWriter(fixture_client(5001,"backup-writer"),BACKUP_BUCKET,INSTALL,fixture=True)
-    recovery=S3BackupReader(fixture_client(5001,"backup-reader"),BACKUP_BUCKET,INSTALL,fixture=True)
+    # Deliberately mutate live fixture after quiescent capture, before copy.
+    # The retained exact versions are sufficient for this fixture, not proof
+    # of production lifecycle protection or arbitrary concurrent capture.
+    post="after-schema2-"+uuid.uuid4().hex
+    send_to("alice@example.org","bob@example.org",post,b"after checkpoint")
+    assert pin_inventory(before_client)!=inventoried and snap.guard(snap.digest)
+    backup_endpoint=separate_backup_moto()
+    writer=S3BackupWriter(fixture_client(backup_endpoint,"backup-writer"),BACKUP_BUCKET,INSTALL,fixture=True,fixture_endpoint=backup_endpoint)
+    recovery=S3BackupReader(fixture_client(backup_endpoint,"backup-reader"),BACKUP_BUCKET,INSTALL,fixture=True,fixture_endpoint=backup_endpoint)
     checkpoint_id=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")+"-"+uuid.uuid4().hex
     scratch=ROOT/"scratch";scratch.mkdir(mode=0o700)
     receipt,stats=build_checkpoint(installation=INSTALL,checkpoint=checkpoint_id,snapshot=snap,
         snapshot_digest=snap.digest,store=WriterWithCustodyProof(writer,recovery),sealer=metadata_sealer,
         index_path=scratch/"writer.sqlite",mode=MODE,horizon=iso(datetime.now(timezone.utc)+timedelta(days=31)),
-        image_ids=IMAGES,part_size=262144,shard_size=2048)
+        image_ids=IMAGES,part_size=262144,shard_size=65536)
     assert pid("hostei-native-source")==initial_pid and ready()
     assert snap.guard(snap.digest)
     stage=ROOT/"restored-staging"
@@ -378,11 +407,10 @@ def main():
     r=verify_checkpoint(installation=INSTALL,receipt=receipt,store=recovery,opener=CmsOpener(mc,mk),
                         index_path=scratch/"verified.sqlite",sink=sink)
     assert sink.committed and not sink.aborted and r["records"]==len(snap.items)
-    # Source mutation after success is preserved on source only; original
-    # checkpoint must not unexpectedly acquire the following message.
-    post="after-schema2-"+uuid.uuid4().hex
-    send_to("alice@example.org","bob@example.org",post,b"after checkpoint")
-    assert pid("hostei-native-source")==initial_pid and not snap.guard(snap.digest)
+    # New writes already happened before transfer; source retains new mail,
+    # recovered checkpoint must exclude it and keep earlier exact versions.
+    assert pid("hostei-native-source")==initial_pid and snap.guard(snap.digest)
+    assert mail_snapshot("bob@example.org","INBOX",post) is not None
     run("docker","stop","--time","30","hostei-native-source")
     run("docker","rm","-f","hostei-native-source","hostei-native-source-moto")
     run("docker","network","rm","hostei-native-source-net")
@@ -425,6 +453,7 @@ def main():
     run(*(BASE+["--name","hostei-native-restored","--network","hostei-native-restore-net"]+PORTS+
          ["-e","STALWART_RECOVERY_ADMIN=admin:bootstrap-secret","-v","hostei-native-restored-data:/var/lib/stalwart",
           "-v",str(config)+":/etc/stalwart/config.json:ro","-v",str(KEYS)+":/keys:ro","-v",str(BACKUP)+":/backup:ro",IMAGE]))
+    set_runtime("hostei-native-restored","hostei-native-restore-net")
     repeat_until(ready,seconds=120)
     set_bucket_plan(RESTORE_BUCKET,"restore-fixture")
     restart("hostei-native-restored")

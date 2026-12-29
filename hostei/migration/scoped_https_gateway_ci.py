@@ -100,7 +100,7 @@ def main():
                     h=self.head[:m];self.head=self.head[len(h):]
                     k=m-len(h);b=h+(b"x"*76+b"\r\n")*(k//78)+b"x"*(k%78)
                     self.n-=len(b);self.sha.update(b);return b
-            bigsize=99*1024*1024
+            bigsize=100*1024*1024-1
             # Ordinary key still enforces its engine max upload; no global setting changed.
             try:c.request("POST",c.upload,headers={"Content-Type":"message/rfc822"},stream=SyntheticReader(51*1024*1024),length=51*1024*1024)
             except Exception:pass
@@ -125,7 +125,7 @@ def main():
                     check(n==bigsize and h.hexdigest()==reader.sha.hexdigest(),"large wire digest mismatch")
                 finally:conn.close()
                 check(e["keywords"].get("$seen") and e["receivedAt"]=="2023-11-14T22:13:20Z","large metadata")
-                print("PASS per-account expiring unlimitedUploads key streamed and imported 99 MiB, exact wire hash/flags/date; ordinary key rejected >50 MB")
+                print("PASS per-account expiring unlimitedUploads key streamed and imported 100 MiB minus one byte, exact wire hash/flags/date; ordinary key rejected >50 MB")
             finally:
                 out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[lk]});check(lk in out[1].get("destroyed",[]),"large key revoke failed")
             def bad_method(name,args):

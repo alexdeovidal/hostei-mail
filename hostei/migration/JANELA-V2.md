@@ -158,5 +158,4 @@ revogar: parar novos lotes e reconciliar.
   Nunca MX antes de migração e delta completos, backup independente/restauração,
   contatos/identidades/assinaturas/calendário/Sieve e exceções resolvidas.
 
-Branch `hostei-imap-window-v2-lab`; scheduler/adapter/escopo são novos gates.
-As provas de laboratório não autorizam o primeiro uso real.
+Branch `hostei-imap-window-v2-lab`, commit `77519b69002c987e120ce6762b260f24642dd5f9`; [CI 52548948835](https://github.com/alexdeovidal/hostei-mail/actions/runs/52548948835) PASS completo: 1.024 MIME /124.859.416 bytes em seis ondas scheduler piloto/ramp, 9,191s no runner local, tipagem v2, todos hashes/flags/datas/pastas, zero pendentes, replay sem duplicação; testes virtuais caps exatos 10k/4GiB, prazo, falha de sibling, piloto duplo, solo/oversize e cleanup unconfirmed. Escopo reduzido HTTP, negação IMAP de mutações e revogação efetiva dos dois tokens também passaram. O adaptador root-only foi compilado e o scheduler foi executado em fixture, não houve execução ou configuração em cliente. As provas de laboratório não autorizam o primeiro uso real.

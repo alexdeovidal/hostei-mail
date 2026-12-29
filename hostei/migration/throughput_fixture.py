@@ -59,6 +59,9 @@ def run_account(p,account,c,boxes,amount):
     check(count==amount and total==sizes["bytes"],"source totals mismatch")
     check(journal.execute("SELECT count(*),count(DISTINCT destination_id),sum(size) FROM receipts WHERE state='verified'").fetchone()==(amount,amount,total),"source ledger integrity")
     check(not journal.execute("SELECT 1 FROM receipts WHERE state!='verified'").fetchone(),"pending source")
+    check(journal.execute("SELECT count(*),count(DISTINCT receipt_id) FROM uid_receipts_v2").fetchone()==(amount,amount),"typed ledger")
+    from receipt_v2 import assert_legacy_reconciled
+    assert_legacy_reconciled(journal,account)
     # A restart from first cursor must plan no new data across every page.
     cursor=seen=0
     while True:

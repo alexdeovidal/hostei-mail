@@ -123,7 +123,7 @@ class AdminFixture:
             domain=p["domain"].lower();name=p["name"].strip()
             need(DOMAIN.fullmatch(domain) and 1<=len(name)<=70 and 1<=int(p["estimated_gb"])<=2000,"fixture_only")
             need(all(c["domain"]!=domain for c in self.companies.values()),"domain_already_exists")
-            tenant=uid();slotdata=self.pool.reserve({"request":rid,"tenant":tenant,"estimated_bytes":int(p["estimated_gb"])*10**9})
+            tenant=hashlib.sha256(("fixture-tenant:"+rid).encode()).hexdigest()[:32];slotdata=self.pool.reserve({"request":rid,"tenant":tenant,"estimated_bytes":int(p["estimated_gb"])*10**9})
             self.companies[tenant]=dict(name=name,domain=domain,stage="Reserva simulada · "+slotdata["stage"],vps="A definir",users=0,
               quota=int(p["estimated_gb"])*10**9,used=0,backup="Não validado",restore="Não validado",risk="Sem sinais",
               queue=0,spf="Pendente",dkim="Pendente",dmarc="Pendente",spam=0,rate=0,rejections=0)

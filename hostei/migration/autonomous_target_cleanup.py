@@ -28,7 +28,7 @@ def validate(p):
         require(type(r)==dict and set(r)=={"family","table","chain","handle","comment","exprSha256"} and r["family"]=="inet" and r["table"]=="hostei_guard" and re.fullmatch(r"[A-Za-z0-9_-]+",r["chain"]) and type(r["handle"])==int and r["handle"]>0 and r["comment"]=="hostei-migration-"+p["windowId"] and re.fullmatch(r"[0-9a-f]{64}",r["exprSha256"]),"rule pin")
     require(len({(r["family"],r["table"],r["chain"],r["handle"]) for r in p["rules"]})==len(p["rules"]),"rule duplication")
     require(type(p["keys"])==list and len(p["keys"])==2 and all(type(k)==dict and set(k)=={"accountId","keyId"} and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}",v) for v in k.values()) for k in p["keys"]),"two exact key IDs")
-    require(len({k["accountId"] for k in p["keys"]})==len({k["keyId"] for k in p["keys"]})==2,"distinct scopes")
+    require(len({k["accountId"] for k in p["keys"]})==len({(k["accountId"],k["keyId"]) for k in p["keys"]})==2,"distinct account/key pairs")
     return p
 
 def matching_rule(ops,r,owned_handles=None):

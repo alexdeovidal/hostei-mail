@@ -113,7 +113,8 @@ def append(i,path,e,data):
     require(0<len(data)<=50_000_000)
     fixture_rate_wait(i._fixture_aid,i._fixture_expires)
     lit=BoundedLiteral(data);i.literal=lit
-    t,_=i._simple_command("APPEND",i._quote(path),flags(e["keywords"]),internaldate(e["receivedAt"]))
+    try:t,_=i._simple_command("APPEND",i._quote(path),flags(e["keywords"]),internaldate(e["receivedAt"]))
+    finally:i.literal=None
     # Intentionally bypass IMAP4.append's newline conversion, not server checks.
     require(t=="OK" and lit.n==len(data))
     val=i.response("APPENDUID")[1];require(len(val)==1 and val[0] is not None)
@@ -222,6 +223,11 @@ def stable_receipt(account,mailbox,uidv,uid):
 def verify_uid(i,path,e,uidv,uid):
     return verify_uids(i,path,[(e,uidv,uid)])
 def verify_uids(i,path,records,refresh=True):
+    from gateway_memory import readback_reservation
+    with readback_reservation(sum(e["size"] for e,_,_ in records)):
+        return _verify_uids_inner(i,path,records,refresh)
+
+def _verify_uids_inner(i,path,records,refresh=True):
     # EXAMINE + bounded UID FETCH set; preserves flags and cuts command count.
     require(fixture_uidreadback() and 1<=len(records)<=8)
     uidvs={v for _,v,_ in records};require(len(uidvs)==1)
@@ -253,7 +259,7 @@ def verify_uids(i,path,records,refresh=True):
         # Selected mailbox view may be stale after concurrent APPEND. Refresh
         # only the read-only view once and repeat the exact UID fetch, never APPEND.
         i._fixture_selected=None
-        return verify_uids(i,path,records,refresh=False)
+        return _verify_uids_inner(i,path,records,refresh=False)
     require(len(literals)==len(records))
     found=set()
     for h,data in literals:

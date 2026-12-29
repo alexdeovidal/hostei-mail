@@ -1,0 +1,9 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY hostei/production/hmail-admin-requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && useradd --system --uid 2000 hmail
+COPY hostei/production/hmail_admin_canary.py /app/
+USER 2000:2000
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+EXPOSE 8080
+ENTRYPOINT ["gunicorn","--workers","2","--threads","2","--bind","0.0.0.0:8080","--timeout","15","hmail_admin_canary:factory()"]

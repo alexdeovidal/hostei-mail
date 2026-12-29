@@ -1,0 +1,22 @@
+name: Hmail Admin owner canary
+on:
+  push:
+    branches: [hmail-backup-schema2-resume]
+    paths:
+      - 'hostei/production/hmail_admin_canary.py'
+      - 'hostei/production/test_hmail_admin_canary.py'
+      - 'hostei/production/hmail-admin-requirements.txt'
+      - 'hostei/production/Dockerfile.hmail-admin'
+      - '.github/workflows/hmail-admin-canary.yml'
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: docker build --file hostei/production/Dockerfile.hmail-admin --tag hmail-admin-canary:fixture .
+      - run: docker run --rm --entrypoint python -v "$PWD/hostei/production/test_hmail_admin_canary.py:/app/test_hmail_admin_canary.py:ro" hmail-admin-canary:fixture /app/test_hmail_admin_canary.py
+      - name: Record immutable image identity
+        run: docker image inspect hmail-admin-canary:fixture --format '{{.Id}}'

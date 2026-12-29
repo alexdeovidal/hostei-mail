@@ -216,6 +216,11 @@ class StorageAdmission:
             self.admitted += count
             return ticket
 
+    def abort(self):
+        """Latch stop when an external pre-APPEND bounded wait fails."""
+        with self.lock:
+            self._stop("pre_append_wait_failed")
+
     def release(self, ticket, *, success):
         """Never refunds admission even when APPEND fails or ACK is uncertain."""
         with self.lock:

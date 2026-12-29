@@ -20,6 +20,8 @@ services:
       ALLOW_CUSTOM_JMAP_ENDPOINT: "false"
       SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/464efb132f08389ed597a0499cdff3010734981a
       COOKIE_SECURE: "true"
+      COOKIE_SAME_SITE: lax
+      ALLOWED_FRAME_ANCESTORS: "'none'" # upstream keeps self only for PDF preview
       SESSION_SECRET_FILE: /run/secrets/hboxai-session.key
       SETTINGS_SYNC_ENABLED: "true"
       NO_THIRD_PARTY_TRAFFIC: "true"

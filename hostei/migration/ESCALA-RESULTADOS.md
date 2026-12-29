@@ -39,8 +39,12 @@ para contornar a proteção.
   Repetição: 102,410 s / 99,99 msg/s. **Os jobs completos ainda falharam**
   depois dos dados por uma nova prova de permissão IMAP: SELECT negado
   encerrou o socket, e o teste tentou usar o mesmo socket para EXAMINE.
-  A correção do teste usa nova sessão por comando proibido; não tratar o
-  pipeline como aprovado até conclusão. Nem todos os limites estão resolvidos.
+  A correção usa nova sessão por comando proibido. O job posterior
+  [162571383357](https://github.com/alexdeovidal/hostei-mail/actions/runs/52544740034/job/162571383357)
+  passou os dados 10k **e** a lista de negativas IMAP/revogação; o job 1k 2×8
+  também passou. Um teste de 1k 2×4 flagrou view selecionada obsoleta, corrigida
+  com uma única repetição EXAMINE/UID FETCH somente leitura, nunca de APPEND.
+  Nem todos os limites estão resolvidos.
 * [CI 52543672951](https://github.com/alexdeovidal/hostei-mail/actions/runs/52543672951)
   completou e passou ambos os jobs do motor exato usando Moto S3 isolado,
   versionado, blob encryption AES-256-GCM e verifyAfterWrite, atraso artificial
@@ -105,7 +109,10 @@ diferentes; não prometer taxa ou prazo de produção a partir desses números.
    outra conta precisam ser rejeitados; revogação comprovada e TTL.
 3. Versionar explicitamente o protocolo, preferencialmente `receiptVersion=2`,
    tipo e tupla UID; IDs com prefixo experimental `imap_` NÃO são IDs JMAP.
-   O fixture atual usa namespace distinto mas ainda não migra schemas reais.
+   O fixture v2 [CI 52545399852](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545399852)
+   passou: protocolo v2 explícito, tupla validada e persistida em tabela tipada
+   separada com unicidade, rejeição do legado não reconciliado; nenhuma
+   migração de schema real foi efetuada.
    Não reutilizar o mesmo journal como se o formato antigo fosse novo.
 4. Reconciliar recibos existentes em cada conta antes de nova cópia:
    usar UID ledger quando disponível, provar a identidade por hash MIME,
@@ -115,7 +122,12 @@ diferentes; não prometer taxa ou prazo de produção a partir desses números.
    zero/múltiplas provas não resolvidas, qualquer divergência: parar sem
    repetir automaticamente. Nunca reatribuir um UID já associado. Só
    mapear duplicatas totalmente idênticas deterministicamente com contagem
-   exata; preservar todos. Delta futura precisa usar novo identificador
+   exata; preservar todos. O adaptador de reconciliação sintético
+   [CI 52545756173](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545756173)
+   passou sobre cópia independente do journal, preserva IDs antigos em audit,
+   rejeita faltantes/extras e mutações de hash/flags/data/UIDVALIDITY/conta e UID
+   repetido. Ainda exige inventário UID integral, legítimo e revisado na
+   execução real; não foi aplicado a nenhum journal de cliente. Delta futura precisa usar novo identificador
    tipado e validar pasta/UIDVALIDITY, nunca enviar hash `imap_` ao JMAP.
 5. Somente após revisão dos testes, janela autorizada com duas contas,
    memória/CPU/I/O/tempo B2/HTTP disponibilidade monitorados; não alterar

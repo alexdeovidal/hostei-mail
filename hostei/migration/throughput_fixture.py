@@ -100,7 +100,17 @@ def benchmark(p,alice,bob,c,cb,docker,total):
             check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
         lanes=[]
         def factory(account,client,box,amount):
-            lane=FixtureLane(p,account,client,box,amount);lanes.append(lane);return lane
+            lane=FixtureLane(p,account,client,box,amount);lanes.append(lane)
+            if os.getenv("HOSTEI_STORAGE_GUARD_FIXTURE"):
+                from autonomous_manifest_lab import ManifestBoundLane,digest_row
+                lane.src=lane.source
+                rows=[]
+                for rid, in lane.idx.execute("SELECT rowid FROM source_index ORDER BY rowid"):
+                    row=lane.source.row(rid)
+                    rows.append({"id":rid,"bytes":row[4],"rowSha256":digest_row(row)})
+                check(len(rows)==amount,"immutable synthetic manifest count")
+                return ManifestBoundLane(lane,rows)
+            return lane
         # Outer fixture independently revokes keys after both rounds.
         from automated_window import BoundaryHealth,DurableWindow
         status=json.loads(c.request("GET","/migration/status"))
@@ -116,6 +126,7 @@ def benchmark(p,alice,bob,c,cb,docker,total):
         finally:cp.close()
         check(out["counts"]==amounts and cp.prev["verified"]==sum(amounts) and not gate.stopped,"asymmetric tail or checkpoint failed")
         print("PASS actual automatic health boundaries and durable asymmetric tail",out["counts"],flush=True)
+        if os.getenv("HOSTEI_STORAGE_GUARD_FIXTURE"):print("PASS actual immutable source manifest wrapper applied to both synthetic lanes",flush=True)
         check(out["status"]=="INDEX_END_OR_BUDGET" and out["verified"]==total//rounds and out["errors"]==0,"scheduler exact workload")
         aggregate+=out["verified"];bytes_total+=out["bytes"];waves+=out["waves"]
         print("MEMORY_STRESS_ROUND_VERIFIED",round_no,aggregate,bytes_total,waves,flush=True)

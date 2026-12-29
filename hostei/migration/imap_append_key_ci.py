@@ -4,7 +4,7 @@ No production endpoints or credentials. Pin the isolated fixture's own TLS cert.
 import datetime,hashlib,imaplib,os,pathlib,re,socket,ssl,subprocess,tempfile
 from jmap_stream_ci import Jmap,check
 from scoped_key_ci import raw,method,create,unauthorized
-PERMS=("authenticate","imapAuthenticate","imapCapability","imapAppend","imapExamine","imapFetch","imapList","imapStatus","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapBlobGet")
+PERMS=("authenticate","imapAuthenticate","imapCapability","imapAppend","imapExamine","imapFetch","imapList","imapStatus","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet")
 HOST="mail.example.org"
 class Literal:
     def __init__(self,size,data=None):
@@ -44,7 +44,7 @@ def append(i,mailbox,literal,flags,date):
 def digest(i,mailbox,validity,uid,expected_size,sha,flags):
     check(i.select(i._quote(mailbox),readonly=True)[0]=="OK","EXAMINE failed")
     check(i.response("UIDVALIDITY")[1]==[validity],"UIDVALIDITY mismatch")
-    t,meta=i.uid("FETCH",uid,"(UID RFC822.SIZE FLAGS INTERNALDATE EMAILID)");check(t=="OK" and len(meta)==1,"metadata fetch")
+    t,meta=i.uid("FETCH",uid,"(UID RFC822.SIZE FLAGS INTERNALDATE)");check(t=="OK" and len(meta)==1,"metadata fetch")
     rawmeta=meta[0];check(isinstance(rawmeta,bytes),"metadata not bytes")
     check(re.search(rb"RFC822.SIZE "+str(expected_size).encode()+rb"\b",rawmeta),"message size mismatch")
     check(set(imaplib.ParseFlags(rawmeta))-{b"\\Recent"}==set(flags),"flags mismatch")
@@ -58,8 +58,7 @@ def digest(i,mailbox,validity,uid,expected_size,sha,flags):
         check(len(parts)==1 and len(parts[0])==lim,"partial fetch mismatch")
         h.update(parts[0]);n+=len(parts[0])
     check(n==expected_size and h.hexdigest()==sha,"wire mismatch")
-    em=re.search(rb"EMAILID \(([^)]+)\)",rawmeta);check(em is not None,"EMAILID missing")
-    return em.group(1).decode()
+    return True
 def main():
     check(os.getenv("GITHUB_ACTIONS")=="true","CI fixture only")
     alice=Jmap("alice@example.org");bob=Jmap("bob@example.org")
@@ -73,26 +72,30 @@ def main():
         try:
             f="IMAP migration fixture";date='"14-Nov-2023 22:13:20 +0000"';flags="(\\Seen customer)"
             data=b"Subject: exact LF fixture\n\nbody\n"
-            one=append(i,f,Literal(len(data),data),flags,date);two=append(i,f,Literal(len(data),data),flags,date)
+            def append_and_map(literal,flags):
+                before=alice.call("Email/get",{"ids":[],"properties":["id"]})["state"]
+                receipt=append(i,f,literal,flags,date)
+                change=alice.call("Email/changes",{"sinceState":before,"maxChanges":10})
+                check(len(change["created"])==1 and not change["destroyed"] and not change["hasMoreChanges"],"ambiguous created IDs; stop")
+                return receipt,change["created"][0]
+            one,mid1=append_and_map(Literal(len(data),data),flags);two,mid2=append_and_map(Literal(len(data),data),flags)
             check(one[1]!=two[1],"duplicate MIME collapsed")
-            mids=[digest(i,f,u,v,len(data),h,[b"\\Seen",b"customer"]) for u,v,h in (one,two)]
-            # Verify direct mapping from IMAP EMAILID to JMAP Email/get.
+            for u,v,h in (one,two):digest(i,f,u,v,len(data),h,[b"\\Seen",b"customer"])
+            mids=[mid1,mid2];check(mid1!=mid2,"JMAP multiplicity")
+            # Verify bounded state-based mapping; IMAP OBJECTID not supported in this runtime.
             result=alice.call("Email/get",{"ids":mids,"properties":["id","mailboxIds","keywords","receivedAt","size"]})
-            check(len(result["list"])==2 and not result.get("notFound"),"IMAP EMAILID not direct JMAP ID")
+            check(len(result["list"])==2 and not result.get("notFound"),"JMAP changes mapping failed")
             check(all(e["mailboxIds"]=={folder:True} and e["keywords"].get("$seen") and e["keywords"].get("customer") and e["receivedAt"]=="2023-11-14T22:13:20Z" for e in result["list"]),"JMAP metadata")
-            print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and direct JMAP IDs")
+            print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and state-based JMAP IDs")
             # 60 MiB exceeds JMAP temporary per-account upload quota but is below common message size limit.
-            n=60*1024*1024;big=append(i,f,Literal(n),"(\\Seen)",date)
-            mid=digest(i,f,big[0],big[1],n,big[2],[b"\\Seen"])
+            n=60*1024*1024;big,mid=append_and_map(Literal(n),"(\\Seen)")
+            digest(i,f,big[0],big[1],n,big[2],[b"\\Seen"])
             check(alice.call("Email/get",{"ids":[mid],"properties":["id"]})["list"][0]["id"]==mid,"large JMAP ID")
             print("PASS 60 MiB direct IMAP APPEND without JMAP temporary blob quota, streamed readback")
             # Deliberate larger fixture; separate size ceiling may reject safely. Do not change global.
-            try:
-                n=100*1024*1024-1;large=append(i,f,Literal(n),"(\\Seen)",date)
-                digest(i,f,large[0],large[1],n,large[2],[b"\\Seen"])
-                print("PASS almost 100 MiB direct IMAP APPEND")
-            except (Exception,) as e:
-                print("LARGE_APPEND_DEFERRED",type(e).__name__)
+            n=100*1024*1024-1;large,_=append_and_map(Literal(n),"(\\Seen)")
+            digest(i,f,large[0],large[1],n,large[2],[b"\\Seen"])
+            print("PASS almost 100 MiB direct IMAP APPEND")
             token=raw("Bearer "+secret);token.api=alice.api
             other=method(token,"Email/query",{"accountId":bob.aid});check(other[0]=="error","cross-account allowed")
             for name,args in (("x:Account/query",{}),("EmailSubmission/set",{"accountId":alice.aid,"create":{"x":{"emailId":mids[0]}}}),("Email/set",{"accountId":alice.aid,"destroy":[mids[0]]})):

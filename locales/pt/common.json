@@ -2631,16 +2631,6 @@
       }
     },
     "account": {
-      "profile_photo": {
-        "title": "Foto de perfil",
-        "description": "Privada na sua conta Hmail. Outros provedores decidem quais fotos de remetente exibem.",
-        "upload": "Escolher foto",
-        "remove": "Remover",
-        "retry": "Tentar novamente",
-        "unavailable": "Indisponível nesta conta.",
-        "working": "Processando…",
-        "error": "Não foi possível salvar a foto. Escolha JPEG, PNG ou WebP de até 5 MB ou tente novamente."
-      },
       "title": "Conta",
       "description": "Visualize as informações da sua conta",
       "name_label": "Nome de exibição",

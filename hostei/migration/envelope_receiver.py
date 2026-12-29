@@ -134,15 +134,23 @@ def receive(stream,length,client,db):
                         for j in group:
                             row=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[j]["ref"])).fetchone()
                             require(row and all(row));mapped.append(imap.stable_receipt(client.aid,rec[j]["mailboxId"],*row))
-                        def readback(session,js):
-                            for j,uidv,uid in js:imap.verify_uid(session,boxes[rec[j]["mailboxId"]],rec[j],uidv,uid)
-                        tasks=[]
+                        from collections import defaultdict
+                        bucket=defaultdict(list)
                         for j in group:
-                            row=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[j]["ref"])).fetchone()
-                            tasks.append((j,*row))
-                        # Read each via the exact same temporary account but EXAMINE,
-                        # max four fetchers regardless of APPEND worker experiment.
-                        readers=min(4,len(sessions))
+                            uidv,uid=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,rec[j]["ref"])).fetchone()
+                            bucket[(rec[j]["mailboxId"],uidv)].append((rec[j],uidv,uid))
+                        tasks=[]
+                        for (box,_),items in bucket.items():
+                            sub=[];size=0
+                            for item in items:
+                                if sub and (len(sub)>=8 or size+item[0]["size"]>8*1024*1024):
+                                    tasks.append((box,sub));sub=[];size=0
+                                sub.append(item);size+=item[0]["size"]
+                            if sub:tasks.append((box,sub))
+                        def readback(session,js):
+                            for box,records in js:imap.verify_uids(session,boxes[box],records)
+                        # Four read-only sessions maximum; each fetch set stays bounded.
+                        readers=min(4,len(sessions),len(tasks))
                         checks=[pool.submit(readback,sessions[n],tasks[n::readers]) for n in range(readers)]
                         for f in checks:f.result()
                     else:mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))

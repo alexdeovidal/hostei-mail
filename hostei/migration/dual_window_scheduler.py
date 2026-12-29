@@ -53,7 +53,7 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None):
     lanes=[];count=total=wave=0;counts=[0,0];bytes_by=[0,0];status="STOPPED";errors=0
     try:
         # Each lane owns its SQLite connections and locks on one dedicated thread.
-        lanes=[p.submit(f).result() for p,f in zip(pools,factories)]
+        for p,f in zip(pools,factories):lanes.append(p.submit(f).result())
         ids=[p.submit(l.preflight).result() for p,l in zip(pools,lanes)]
         require(len(set(ids))==2,"same destination account twice")
         while clock()+policy["send_margin"]<work_end and count<policy["max_messages"] and total<policy["max_bytes"]:

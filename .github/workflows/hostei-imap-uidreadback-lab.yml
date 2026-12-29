@@ -19,6 +19,9 @@ jobs:
           - workers: 8
             total: 1024
             multi: "false"
+          - workers: 8
+            total: 10240
+            multi: "false"
           - workers: 4
             total: 10240
             multi: "true"

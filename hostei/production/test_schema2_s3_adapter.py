@@ -95,7 +95,9 @@ class MotoRoleTest(unittest.TestCase):
         self.assertNotEqual(old["VersionId"],new["VersionId"])
         inventory=list(opaque.list_stable_latest())
         self.assertEqual(inventory,[Item("blob","production/fixture",new["VersionId"],3)])
-        ver,stream=opaque.read(Item("blob","production/fixture",old["VersionId"],3))
+        old_item=Item("blob","production/fixture",old["VersionId"],3)
+        self.assertTrue(opaque.prove_exact(old_item))
+        ver,stream=opaque.read(old_item)
         self.assertEqual(ver,old["VersionId"]);self.assertEqual(stream.read(),b"old");stream.close()
         ver,stream=opaque.read(inventory[0])
         self.assertEqual(ver,new["VersionId"]);self.assertEqual(stream.read(),b"new");stream.close()
@@ -113,6 +115,14 @@ class MotoRoleTest(unittest.TestCase):
             w.read(k,ref.version)
         with self.assertRaisesRegex(GateError,"ref|proof_retention_short"):
             get_checked(reader,ref,MODE,iso(utc(h)+timedelta(days=1)),1024)
+        # Only this synthetic fixture: permanent removal must invalidate the
+        # captured source version, even while a different latest exists.
+        setup.delete_object(Bucket=ACTIVE,Key="production/fixture",VersionId=old["VersionId"])
+        with self.assertRaises(GateError):
+            opaque.prove_exact(old_item)
+        with self.assertRaises(GateError):
+            opaque.read(old_item)
+        self.assertTrue(opaque.prove_exact(inventory[0]))
         setup.delete_object(Bucket=ACTIVE,Key="production/fixture")
         with self.assertRaisesRegex(GateError,"delete_marker"):
             list(opaque.list_stable_latest())

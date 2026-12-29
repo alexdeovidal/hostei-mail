@@ -45,5 +45,11 @@
   },
   "version_retention_verified": false,
   "no_purge_during_window_verified": false,
-  "configuration_recovery_reference": ""
+  "configuration_recovery_reference": "",
+  "native_schedule": {
+    "@type": "Daily",
+    "hour": 3,
+    "minute": 0
+  },
+  "checkpoint_start_lead_seconds": 120
 }

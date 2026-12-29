@@ -1,0 +1,131 @@
+"""Temporary, tightly scoped HTTPS migration gateway. Standard library only.
+CI synthetic fixture; deployment requires independent firewall + timer, isolated
+backend peer, explicitly pinned TLS cert and operator-reviewed root config.
+Never logs headers, tokens, paths, messages, account identifiers or response bodies.
+"""
+import http.server,http.client,ipaddress,json,os,re,ssl,threading,time,urllib.parse
+BLOCK=1024*1024
+CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
+READ={"Email/get","Email/query","Mailbox/get"}
+MAX_JSON=256*1024
+MAX_BLOB=128*1024*1024
+def check(x):
+    if not x:raise ValueError("request denied")
+def json_unique(pairs):
+    result={}
+    for k,v in pairs:
+        check(k not in result);result[k]=v
+    return result
+def validate_jmap(data,accounts):
+    req=json.loads(data,object_pairs_hook=json_unique)
+    check(set(req)=={"using","methodCalls"} and set(req["using"])<=CAPS)
+    check(1<=len(req["methodCalls"])<=16)
+    for method,args,callid in req["methodCalls"]:
+        check(isinstance(args,dict) and args.get("accountId") in accounts)
+        check(all(not k.startswith("#") for k in args))
+        if method in READ:continue
+        if method=="Email/import":
+            check(set(args)=={"accountId","emails"} and isinstance(args["emails"],dict) and 1<=len(args["emails"])<=16)
+            for e in args["emails"].values():check(set(e)=={"blobId","mailboxIds","keywords","receivedAt"})
+        elif method=="Email/set":
+            check(set(args)=={"accountId","update"} and isinstance(args["update"],dict))
+            for v in args["update"].values():check(set(v)=={"keywords"})
+        elif method=="Mailbox/set":
+            check(set(args)<= {"accountId","create","update"} and (args.get("create") or args.get("update")))
+            for obj in (args.get("create") or {}).values():check(set(obj)<= {"name","parentId","role","isSubscribed"} and "name" in obj)
+            for obj in (args.get("update") or {}).values():check(set(obj)<= {"isSubscribed"})
+        else:raise ValueError("method denied")
+    return req
+
+class Gateway(http.server.HTTPServer):
+    allow_reuse_address=True
+    def __init__(self,addr,config):
+        self.cfg=config
+        super().__init__(addr,Handler)
+        self.timeout=1
+    def verify_request(self,sock,addr):
+        return time.time()<self.cfg["expires"] and addr[0]==self.cfg["source_ip"]
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.0"
+    def log_message(self,*args):pass
+    def setup(self):
+        self.request.settimeout(90)
+        super().setup()
+    def do_GET(self):self.handle_proxy()
+    def do_POST(self):self.handle_proxy()
+    def denied(self,code=403):
+        self.send_response(code);self.send_header("Content-Length","0");self.end_headers()
+    def handle_proxy(self):
+        cfg=self.server.cfg; backend=None
+        try:
+            check(self.client_address[0]==cfg["source_ip"] and time.time()<cfg["expires"])
+            check(len(self.headers.get_all("Host",[]))==1 and self.headers["Host"]==cfg["host_header"])
+            auths=self.headers.get_all("Authorization",[])
+            check(len(auths)==1 and re.fullmatch(r"Bearer API_[A-Za-z0-9_-]+",auths[0]))
+            check(not self.headers.get_all("Transfer-Encoding",[]) and not self.headers.get_all("Expect",[]))
+            check(len(self.path)<=2048 and not any(c in self.path for c in ("\\","\r","\n","..","%2f","%2F","%5c","%5C")))
+            url=urllib.parse.urlsplit(self.path)
+            check(not url.scheme and not url.netloc and not url.fragment)
+            path=url.path; typ=None;body=None;length=0
+            if self.command=="GET":
+                check(not self.headers.get_all("Content-Length",[]) or self.headers["Content-Length"]=="0")
+                if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)
+                else:
+                    m=re.fullmatch(r"/jmap/download/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/[A-Za-z0-9_.-]+",path)
+                    check(m and m.group(1) in cfg["accounts"])
+                    check(not url.query or url.query in ("type=message%2Frfc822","accept=message%2Frfc822"))
+            elif self.command=="POST":
+                check(not url.query and len(self.headers.get_all("Content-Length",[]))==1 and self.headers["Content-Length"].isdigit())
+                length=int(self.headers["Content-Length"]);typ=self.headers.get("Content-Type")
+                if path=="/jmap/":
+                    check(0<length<=MAX_JSON and typ=="application/json")
+                    body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,cfg["accounts"])
+                else:
+                    m=re.fullmatch(r"/jmap/upload/([A-Za-z0-9_-]+)/?",path)
+                    check(m and m.group(1) in cfg["accounts"] and 0<length<=MAX_BLOB and typ=="message/rfc822")
+            else:raise ValueError("method denied")
+            backend=http.client.HTTPConnection(cfg["backend_ip"],cfg["backend_port"],timeout=90)
+            backend.connect()
+            backend.putrequest(self.command,self.path,skip_host=True,skip_accept_encoding=True)
+            backend.putheader("Host",cfg["backend_host"]);backend.putheader("Authorization",auths[0])
+            backend.putheader("Connection","close")
+            if self.command=="POST":
+                backend.putheader("Content-Type",typ);backend.putheader("Content-Length",str(length))
+            backend.endheaders()
+            if body is not None:backend.send(body)
+            elif self.command=="POST":
+                remain=length
+                while remain:
+                    check(time.time()<cfg["expires"])
+                    b=self.rfile.read(min(remain,BLOCK));check(b);backend.send(b);remain-=len(b)
+            r=backend.getresponse();check(200<=r.status<=599 and not (300<=r.status<400))
+            self.send_response(r.status)
+            for field in ("Content-Type","Content-Length"):
+                if r.getheader(field):self.send_header(field,r.getheader(field))
+            self.end_headers()
+            while True:
+                b=r.read(BLOCK)
+                if not b:break
+                self.wfile.write(b)
+        except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,json.JSONDecodeError):
+            self.denied()
+        except (OSError,http.client.HTTPException):
+            self.close_connection=True
+        finally:
+            if backend:backend.close()
+
+def main():
+    cfg=json.load(open("/run/migration/config.json"))
+    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port"})
+    for name in ("source_ip","backend_ip"):check(ipaddress.ip_address(cfg[name]).version==4)
+    check(0<cfg["expires"]-time.time()<=3*3600 and 1024<=cfg["port"]<=65535)
+    check(cfg["accounts"] and all(re.fullmatch(r"[A-Za-z0-9_-]+",x) for x in cfg["accounts"]))
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain("/run/migration/tls.crt","/run/migration/tls.key")
+    s=Gateway(("0.0.0.0",cfg["port"]),cfg)
+    s.socket=context.wrap_socket(s.socket,server_side=True,do_handshake_on_connect=False)
+    # A single request at a time limits load; process and firewall have independent TTL.
+    while time.time()<cfg["expires"]:s.handle_request()
+    s.server_close()
+if __name__=="__main__":main()

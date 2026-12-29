@@ -30,12 +30,12 @@ export function ProfilePhotoRow({ accountId, name, email }: { accountId: string 
   }
   return (
     <SettingItem label={t('title')} description={t('description')}>
-      <div className="flex flex-wrap items-center justify-start gap-2">
+      <div data-testid="hmail-profile-photo" className="flex flex-wrap items-center justify-start gap-2">
         <Avatar name={name} email={email} profileAccountId={accountId ?? undefined} disableFavicon size="lg" />
-        <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label={t('upload')}
+        <input data-testid="hmail-profile-input" ref={picker} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label={t('upload')}
           onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void change(file); }} />
-        <Button size="sm" variant="outline" disabled={!ready} onClick={() => picker.current?.click()}>{t('upload')}</Button>
-        {photo && <Button size="sm" variant="ghost" disabled={!ready} onClick={() => void change(null)}>{t('remove')}</Button>}
+        <Button data-testid="hmail-profile-upload" size="sm" variant="outline" disabled={!ready} onClick={() => picker.current?.click()}>{t('upload')}</Button>
+        {photo && <Button data-testid="hmail-profile-remove" size="sm" variant="ghost" disabled={!ready} onClick={() => void change(null)}>{t('remove')}</Button>}
         {status === 'error' && <Button size="sm" variant="ghost" onClick={retry}>{t('retry')}</Button>}
         {status === 'unavailable' && <span role="status" className="text-xs text-muted-foreground">{t('unavailable')}</span>}
         {(status === 'loading' || busy) && <span role="status" className="text-xs text-muted-foreground">{t('working')}</span>}

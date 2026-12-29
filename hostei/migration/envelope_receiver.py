@@ -109,8 +109,10 @@ class LocalJmap:
         try:
             h={"Host":self.cfg["backend_host"],"Authorization":self.auth,"Connection":"close"}
             if typ:h["Content-Type"]=typ
+            if body is not None:h["Content-Length"]=str(len(body))
             c.request(method,path,body=body,headers=h)
-            r=c.getresponse();require(200<=r.status<300)
+            r=c.getresponse()
+            if not 200<=r.status<300:raise ValueError("backend HTTP "+str(r.status))
             if digest:
                 n=0;sha=hashlib.sha256()
                 while True:

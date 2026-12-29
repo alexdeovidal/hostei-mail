@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: hostei-migration-hardened
+  group: hostei-migration-hardened-canonical
   cancel-in-progress: true
 jobs:
   fixture:

@@ -105,20 +105,24 @@ def inspect_job(job):
     check(job["domain"].endswith(".example") and job["destination"].startswith("fixture://") and job["image"]==IMAGE,"fixture pin mismatch")
     check(re.fullmatch(r"[a-z0-9-]{8,64}",job["job_id"]),"invalid job id")
     check(isinstance(job["mailboxes"],list) and job["mailboxes"],"missing accounts")
-    seen=set()
+    seen=set(); dirs=set()
     for box in job["mailboxes"]:
         check(set(box)=={"address","directory","scheme","folders"},"invalid account metadata")
         scope(box["address"],job["domain"]); ident(box["directory"])
         check(box["address"] not in seen,"duplicate account")
         seen.add(box["address"])
+        check(box["directory"] not in dirs,"source directory reused across accounts")
+        dirs.add(box["directory"])
         check(box["scheme"] in ("sha512-crypt","md5-crypt"),"unsupported verifier class: stop whole job")
         check(isinstance(box["folders"],list) and box["folders"],"no folders")
-        names=set()
+        names=set(); paths=set()
         for folder in box["folders"]:
             check(set(folder)=={"name","directory","subscribed","keywords"},"unsupported folder configuration")
             check(isinstance(folder["name"],str) and folder["name"],"invalid folder name"); ident(folder["directory"])
             check(folder["name"] not in names and type(folder["subscribed"])==bool,"duplicate or invalid folder")
             names.add(folder["name"])
+            check(folder["directory"] not in paths,"source directory reused across folders")
+            paths.add(folder["directory"])
             check(isinstance(folder["keywords"],dict) and all(re.fullmatch("[a-z]",k) and re.fullmatch(r"[-a-zA-Z0-9_.]+",v) for k,v in folder["keywords"].items()),"unknown keyword map")
     return {k:job[k] for k in ("domain","destination","image","job_id")}
 

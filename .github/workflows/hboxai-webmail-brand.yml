@@ -2,17 +2,6 @@ name: HBox AI webmail brand - exact candidate and synthetic screenshots
 on:
   push:
     branches: [hboxai-webmail-brand]
-    paths:
-      - 'hostei/tests/migration_hardened_smoke.py'
-      - 'hostei/tests/hmail_security_migrated_ui.mjs'
-      - 'hostei/tests/hmail_profile_gate.py'
-      - 'hostei/tests/hmail_profile_ui.mjs'
-      - 'lib/hmail-profile-photo.ts'
-      - 'hooks/use-own-profile-photo.ts'
-      - 'components/settings/profile-photo-row.tsx'
-      - 'lib/hboxai-brand.ts'
-      - 'public/branding/hboxai/**'
-      - '.github/workflows/hboxai-webmail-brand.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -169,12 +158,13 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Upload synthetic browser previews
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: hboxai-webmail-screenshots
           path: ${{ runner.temp }}/hboxai-webmail-screens/*.png
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
       - name: Logs somente sintéticos
         if: failure()
         run: |

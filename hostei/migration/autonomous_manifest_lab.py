@@ -10,8 +10,9 @@ def digest_row(row):
     return hashlib.sha256(json.dumps(list(row),ensure_ascii=True,separators=(",",":")).encode()).hexdigest()
 
 class ManifestBoundLane:
-    def __init__(self,lane,rows):
+    def __init__(self,lane,rows,expected_account_digest=None):
         self._lane=lane
+        self._expected_account_digest=expected_account_digest
         require(type(rows)==list and rows,"explicit manifest rows")
         self._rows={}
         self._position=0;self._verified=set();self._inflight=None
@@ -25,7 +26,10 @@ class ManifestBoundLane:
         # Every manifest entry has to match the pinned snapshot before any
         # network/APPEND. Live source fs metadata guard in send_new still applies.
         for rid in self._order:self._check_row(rid)
-        return self._lane.preflight()
+        identity=self._lane.preflight()
+        if self._expected_account_digest is not None:
+            require(isinstance(identity,str) and hashlib.sha256(identity.encode()).hexdigest()==self._expected_account_digest,"wrong destination account binding")
+        return identity
     def _check_row(self,rid):
         require(type(rid)==int and rid in self._rows and rid not in self._verified,"outside immutable manifest")
         row=self._lane.src.row(rid);want=self._rows[rid]

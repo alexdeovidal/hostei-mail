@@ -152,9 +152,10 @@ jobs:
           d="$RUNNER_TEMP/domain-fixture"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$d/fixture-tls.key" -out "$d/fixture-tls.pem" -subj /CN=hboxai.com -addext subjectAltName=DNS:hboxai.com,DNS:www.hboxai.com,DNS:hmail.hostei.com.br,DNS:mail.s03.com.br,DNS:admin.hboxai.com
           python3 hostei/domain/test_domain.py --render "$d/dynamic.yml" /fixture/fixture-tls.pem /fixture/fixture-tls.key
-          docker pull traefik:v3.6
-          docker image inspect traefik:v3.6 --format '{{index .RepoDigests 0}}'
-          docker run -d --name hboxai-edge-fixture --network host -v "$d/dynamic.yml:/fixture/dynamic.yml:ro" -v "$d/fixture-tls.pem:/fixture/fixture-tls.pem:ro" -v "$d/fixture-tls.key:/fixture/fixture-tls.key:ro" traefik:v3.6 --entrypoints.websecure.address=:14443 --providers.file.filename=/fixture/dynamic.yml --log.level=INFO
+          proxy="traefik@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09"
+          docker pull "$proxy"
+          docker image inspect "$proxy" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -Fx 'traefik@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09'
+          docker run -d --name hboxai-edge-fixture --network host -v "$d/dynamic.yml:/fixture/dynamic.yml:ro" -v "$d/fixture-tls.pem:/fixture/fixture-tls.pem:ro" -v "$d/fixture-tls.key:/fixture/fixture-tls.key:ro" "$proxy" --entrypoints.websecure.address=:14443 --providers.file.filename=/fixture/dynamic.yml --log.level=INFO
           for i in $(seq 1 40); do curl --noproxy '*' --resolve hboxai.com:14443:127.0.0.1 --cacert "$d/fixture-tls.pem" -fsS https://hboxai.com:14443/pt/login >/dev/null && break; sleep 2; done
           curl --noproxy '*' --resolve hboxai.com:14443:127.0.0.1 --cacert "$d/fixture-tls.pem" -fsS https://hboxai.com:14443/pt/login >/dev/null
       - name: Verify synthetic domains, CORS, TLS, independent sessions, anti-CSRF and deny routes

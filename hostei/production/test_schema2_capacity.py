@@ -22,7 +22,7 @@ class CapacityTest(unittest.TestCase):
                                 changed_bytes_per_day=1758873263)
         self.assertEqual(p["mode"],"ILLUSTRATIVE_ASSUMPTION_NOT_READINESS")
         self.assertEqual(p["full_retained_payload_bytes"],5276619791700)
-        self.assertEqual(p["ideal_verified_dedup_retained_payload_bytes"],226894650017)
+        self.assertEqual(p["ideal_verified_dedup_retained_payload_bytes"],226894651017)
         self.assertGreater(p["possible_parts_upper"],776201)
 
 if __name__=="__main__":

@@ -1,9 +1,9 @@
 """Exact hardened synthetic IMAP APPEND with a per-account expiring API key.
 No production endpoints or credentials. Pin the isolated fixture's own TLS cert.
 """
-import datetime,hashlib,imaplib,os,pathlib,re,socket,ssl,subprocess,tempfile
+import datetime,hashlib,imaplib,json,os,pathlib,re,socket,ssl,subprocess,tempfile
 from jmap_stream_ci import Jmap,check
-from scoped_key_ci import raw,method,create,unauthorized
+from scoped_key_ci import raw,method,create,unauthorized,session
 PERMS=("authenticate","imapAuthenticate","imapCapability","imapAppend","imapExamine","imapFetch","imapList","imapStatus","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet")
 HOST="mail.example.org"
 class Literal:
@@ -65,6 +65,7 @@ def main():
     admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=alice.api
     folder=alice.mailbox("IMAP migration fixture")
     ip=os.environ["FIXTURE_SOURCE_IP"]+"/32";kid,secret=create(admin,alice.aid,ip,600,PERMS)
+    token=session(raw("Bearer "+secret));check(token.aid==alice.aid and set(token.session["accounts"])=={alice.aid},"wrong account")
     with tempfile.TemporaryDirectory() as tmp:
         cert=pathlib.Path(os.environ["FIXTURE_CERT"]);check(cert.is_file(),"fixture pin absent")
         # Certificate originates from isolated ephemeral fixture. Hostname verification stays on.
@@ -73,9 +74,9 @@ def main():
             f="IMAP migration fixture";date='"14-Nov-2023 22:13:20 +0000"';flags="(\\Seen customer)"
             data=b"Subject: exact LF fixture\n\nbody\n"
             def append_and_map(literal,flags):
-                before=alice.call("Email/get",{"ids":[],"properties":["id"]})["state"]
+                before=token.call("Email/get",{"ids":[],"properties":["id"]})["state"]
                 receipt=append(i,f,literal,flags,date)
-                change=alice.call("Email/changes",{"sinceState":before,"maxChanges":10})
+                change=token.call("Email/changes",{"sinceState":before,"maxChanges":10})
                 check(len(change["created"])==1 and not change["destroyed"] and not change["hasMoreChanges"],"ambiguous created IDs; stop")
                 return receipt,change["created"][0]
             one,mid1=append_and_map(Literal(len(data),data),flags);two,mid2=append_and_map(Literal(len(data),data),flags)
@@ -83,20 +84,22 @@ def main():
             for u,v,h in (one,two):digest(i,f,u,v,len(data),h,[b"\\Seen",b"customer"])
             mids=[mid1,mid2];check(mid1!=mid2,"JMAP multiplicity")
             # Verify bounded state-based mapping; IMAP OBJECTID not supported in this runtime.
-            result=alice.call("Email/get",{"ids":mids,"properties":["id","mailboxIds","keywords","receivedAt","size"]})
+            result=token.call("Email/get",{"ids":mids,"properties":["id","mailboxIds","keywords","receivedAt","size"]})
             check(len(result["list"])==2 and not result.get("notFound"),"JMAP changes mapping failed")
             check(all(e["mailboxIds"]=={folder:True} and e["keywords"].get("$seen") and e["keywords"].get("customer") and e["receivedAt"]=="2023-11-14T22:13:20Z" for e in result["list"]),"JMAP metadata")
+            for mid,receipt in ((mid1,one),(mid2,two)):token.verify(mid,folder,len(data),receipt[2],1700000000,json.dumps(["\\Seen","customer"]))
             print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and state-based JMAP IDs")
             # 60 MiB exceeds JMAP temporary per-account upload quota but is below common message size limit.
             n=60*1024*1024;big,mid=append_and_map(Literal(n),"(\\Seen)")
             digest(i,f,big[0],big[1],n,big[2],[b"\\Seen"])
-            check(alice.call("Email/get",{"ids":[mid],"properties":["id"]})["list"][0]["id"]==mid,"large JMAP ID")
+            check(token.call("Email/get",{"ids":[mid],"properties":["id"]})["list"][0]["id"]==mid,"large JMAP ID")
+            token.verify(mid,folder,n,big[2],1700000000,json.dumps(["\\Seen"]))
             print("PASS 60 MiB direct IMAP APPEND without JMAP temporary blob quota, streamed readback")
             # Deliberate larger fixture; separate size ceiling may reject safely. Do not change global.
-            n=100*1024*1024-1;large,_=append_and_map(Literal(n),"(\\Seen)")
+            n=100*1024*1024-1;large,large_mid=append_and_map(Literal(n),"(\\Seen)")
             digest(i,f,large[0],large[1],n,large[2],[b"\\Seen"])
+            token.verify(large_mid,folder,n,large[2],1700000000,json.dumps(["\\Seen"]))
             print("PASS almost 100 MiB direct IMAP APPEND")
-            token=raw("Bearer "+secret);token.api=alice.api
             other=method(token,"Email/query",{"accountId":bob.aid});check(other[0]=="error","cross-account allowed")
             for name,args in (("x:Account/query",{}),("EmailSubmission/set",{"accountId":alice.aid,"create":{"x":{"emailId":mids[0]}}}),("Email/set",{"accountId":alice.aid,"destroy":[mids[0]]})):
                 q=method(token,name,args);check(q[0]=="error" or bool(q[1].get("notCreated")) or bool(q[1].get("notDestroyed")),"privileged method allowed")
@@ -105,6 +108,11 @@ def main():
             try:i.logout()
             except Exception:pass
     out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]});check(kid in out[1].get("destroyed",[]),"revoke failed")
-    check(unauthorized(secret),"revoked credential accepted")
+    import time
+    for _ in range(30):
+        if unauthorized(secret):break
+        time.sleep(1)
+    else:raise RuntimeError("revoked credential accepted")
+    check(Jmap("alice@example.org").aid==alice.aid,"original credential changed")
     print("PASS revocation")
 if __name__=="__main__":main()

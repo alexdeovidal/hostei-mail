@@ -62,10 +62,11 @@ def main():
     alice=Jmap("alice@example.org");bob=Jmap("bob@example.org")
     admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=alice.api
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
+    memory_probe=None
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
-        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
-        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
+        kid,secret=create(admin,alice.aid,GATE+"/32",5400,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
+        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",5400,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")
@@ -74,12 +75,14 @@ def main():
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
             base_time=time.time()
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":base_time+3300,"work_until":base_time+1800,"drain_until":base_time+2700,"protocol_version":2,"append_workers":int(os.getenv("HOSTEI_FIXTURE_WORKERS","4")),"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":base_time+5400,"work_until":base_time+2700,"drain_until":base_time+3600,"protocol_version":2,"append_workers":int(os.getenv("HOSTEI_FIXTURE_WORKERS","4")),"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
             (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            from cgroup_stress_probe import Probe
+            memory_probe=Probe("hostei-fixture-gateway")
             last=None
             for _ in range(20):
                 check(docker("inspect","hostei-fixture-gateway","--format","{{.State.Running}}")=="true","gateway process exited")
@@ -239,7 +242,9 @@ print('PASS_READ_ONLY_IMAP_SCOPE')
                 time.sleep(1)
             else:raise RuntimeError("revoked API keys still accepted")
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)
+            memory_probe.finish(strict=True)
     finally:
+        if memory_probe is not None:memory_probe.finish(strict=False)
         subprocess.run(["docker","logs","hostei-fixture-gateway"])
         subprocess.run(["docker","rm","-f","hostei-fixture-gateway"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(["docker","network","disconnect",NETWORK,"hostei-migration-dest"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

@@ -1,0 +1,13 @@
+# Candidate overlay; apply only in isolated lab after hardened CI acceptance.
+# Leaves all existing loopback port mappings unchanged.
+services:
+  stalwart:
+    user: "2000:2000"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"

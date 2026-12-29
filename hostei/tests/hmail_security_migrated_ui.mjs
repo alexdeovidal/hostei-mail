@@ -12,9 +12,9 @@ try {
   await p.locator('#password').fill('synthetic-Migration-Auth-2026!');
   await p.locator('button[type=submit]').click();
   await expect(p.getByTestId('account-switcher').filter({visible:true}).first()).toBeVisible({timeout:60000});
-  await expect(p.getByText('alias-test',{exact:true}).first()).toBeVisible({timeout:60000});
-  await p.getByText('alias-test',{exact:true}).first().click();
-  await expect(p.getByText('alias-test',{exact:true}).first()).toBeVisible();
+  await expect(p.getByText('alias-test',{exact:true}).filter({visible:true}).first()).toBeVisible({timeout:60000});
+  await p.getByText('alias-test',{exact:true}).filter({visible:true}).first().click();
+  await expect(p.getByText('alias-test',{exact:true}).filter({visible:true}).first()).toBeVisible({timeout:30000});
   assert.ok(await p.title(),'missing title');
   const config=await fetch(WEB+'/api/config').then(r=>r.json());
   assert.equal(config.appName,'Hmail');

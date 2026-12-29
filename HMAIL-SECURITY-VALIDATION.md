@@ -1,0 +1,10 @@
+# Candidato Hmail 1.26.3 (isolado)
+
+A revisão em produção anterior ao ensaio foi dabac6441108eeb474b44b11555afba1c3e8a3ab (Bulwark 1.26.1). O PR #2 integra, em branch própria, a revisão upstream oficial 6dd90601c863c1002ff4c2f8c693590fb3d60191, de 29/12/2026, cuja base é o 1.26.1 6de69c0e3adb2962b9f2ae378579911807f95d70. São 32 commits/160 arquivos, sem sobreposição com as alterações de Hmail. O merge preserva o histórico e a licença.
+
+- [Release 1.26.2](https://github.com/bulwarkmail/webmail/releases/tag/1.26.2): correção média de identidade de armazenamento para SSO/provedor e correção de regras Sieve duplicadas. Login por senha não exige mudança; quem salvou filtros na 1.26.1 deve revisar/salvar novamente, não executar mutação automática em caixas reais.
+- [Release 1.26.3](https://github.com/bulwarkmail/webmail/releases/tag/1.26.3): correções médias de escopo de pesquisa/ações em caixas compartilhadas e reply/file; compatível com motor Stalwart 1.3. Atualização de motor separada, desnecessária aqui.
+
+Gate unitário: testes de Sieve, armazenagem/identidade, pesquisa/deleção compartilhada, resposta/arquivamento e marca Hmail. Gate real: Dovecot Maildir fictício → exatamente o mesmo Stalwart Community hardened anteriormente aprovado, credencial SHA512-CRYPT, MIME/anexos, flags, alias, delta e idempotência; login no webmail Docker candidato e leitura de mensagem sintética; nenhum segredo ou dado real. Não afirma que mocks unitários são testes reais de caixa compartilhada; antes de ampliar escopo de uso compartilhado, repetir operação com duas contas sintéticas delegadas e validar Sieve real.
+
+Não inclui foto de perfil. Não altera configuração nem motor. Artefato será publicado somente depois do gate. Implantação futura, se autorizada, segue troca exclusiva do webmail e rollback idênticos ao runbook do candidato anterior, mantendo volume, sessão, imagem anterior, motor e backup pinado; validar readiness/login e preservar backup antes da troca. Não reiniciar outro serviço ou alterar DNS.

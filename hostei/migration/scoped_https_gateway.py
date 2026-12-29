@@ -7,6 +7,7 @@ import http.server,http.client,ipaddress,json,os,re,socketserver,ssl,threading,t
 from envelope_receiver import LocalJmap,receive,MAX_TOTAL,MAX_MANIFEST
 import sqlite3,imaplib,stat
 import local_imap_append as imap
+from gateway_memory import admit_envelope,release_allocator
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
 READ={"Email/query","Mailbox/get"}
@@ -46,9 +47,14 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         with self.envelope_mutex:
             check(aid not in self.envelopes and len(self.envelopes)<2)
             check(sum(self.envelopes.values())+length<=self.envelope_budget)
+            admit_envelope(length)
             self.envelopes[aid]=length
     def release_envelope(self,aid):
-        with self.envelope_mutex: del self.envelopes[aid]
+        # receive() has exited, including sessions and payload buffers. Trim
+        # before admitting the next envelope for this account.
+        try:release_allocator()
+        finally:
+            with self.envelope_mutex: del self.envelopes[aid]
     def process_request(self,request,addr):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request);return

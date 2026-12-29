@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 from online_backup import (validate,make_s3,upload_checkpoint,GateError,MOTOR_ID,WEB_ID,cert_fingerprint)
-from verify_remote_backup import verify
+from verify_remote_backup import verify,verify_image_ids
 
 def run(*args):
     subprocess.run(args,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
@@ -68,6 +68,22 @@ def main():
            "version_retention_verified":True,"no_purge_during_window_verified":True,"configuration_recovery_reference":"synthetic-config-reference"}
         c["custody"].update({kind+"_fingerprint":cert_fingerprint(str(certs[kind][0])) for kind in certs})
         validate(c,fixture=True)
+        old_web="sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
+        new_web="sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f"
+        assert WEB_ID==new_web
+        for approved_web in (old_web,new_web):
+            verify_image_ids({"motor":MOTOR_ID,"webmail":approved_web})
+        for invalid_ids in (None,{},{"motor":MOTOR_ID,"webmail":"sha256:"+"0"*64},
+                            {"motor":"sha256:"+"0"*64,"webmail":new_web},
+                            {"motor":MOTOR_ID,"webmail":new_web,"extra":"invalid"},
+                            {"motor":MOTOR_ID,"webmail":[]}):
+            expect_failure(lambda:verify_image_ids(invalid_ids),"unapproved_checkpoint_image_ids")
+        old_config=copy.deepcopy(c)
+        old_config["image_ids"]["webmail"]=old_web
+        expect_failure(lambda:validate(old_config,fixture=True),"unapproved_image_ids")
+        unknown_config=copy.deepcopy(c)
+        unknown_config["image_ids"]["webmail"]="sha256:"+"0"*64
+        expect_failure(lambda:validate(unknown_config,fixture=True),"unapproved_image_ids")
         print("Fixture dry-run local preflight passed; no network yet.",flush=True)
         active=make_s3(c["active"],fixture=True)
         writer=make_s3(c["backup"],fixture=True)
@@ -85,6 +101,7 @@ def main():
         assert checked["status"]=="REMOTE_BYTES_AND_RETENTION_VERIFIED_PENDING_CUSTODY"
         marker=receipt["marker"]
         complete=json.loads(recovery.get_object(Bucket=c["backup"]["bucket"],Key=marker["key"],VersionId=marker["version_id"])["Body"].read())
+        assert complete["image_ids"]=={"motor":MOTOR_ID,"webmail":new_web}
         assert sum(obj["kind"]=="opaque_blob" for obj in complete["objects"])==1
         # Prove each capsule decrypts only to correct synthetic key/cert.
         for kind,recipient in (("backup_key","metadata"),("blob_key","blob"),("encrypted_mapping","metadata"),("native_manifest","metadata")):

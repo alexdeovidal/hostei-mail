@@ -1,0 +1,54 @@
+name: Hmail - branding isolated validation
+on:
+  push:
+    branches: [hmail-branding]
+permissions:
+  contents: read
+jobs:
+  branding:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      SENTRYCLI_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run --no-isolate lib/__tests__/lite-scripts.test.ts components/layout/__tests__/mv-top-bar-account.test.tsx
+      - run: npm run test:translations
+      - run: bash hostei/build-visual-demo.sh
+      - name: Verify exported Hmail branding and original SVG image
+        run: |
+          python3 - <<'PY'
+          import json, re, pathlib, xml.etree.ElementTree as ET
+          root = pathlib.Path("out")
+          configs = list(root.rglob("config.json"))
+          assert configs, "No exported config.json"
+          for p in configs:
+              c = json.loads(p.read_text())
+              assert c["appName"] == "Hmail"
+              assert c["loginLogoLightUrl"].endswith("Hmail_Wordmark_Light.svg")
+              assert c["loginLogoDarkUrl"].endswith("Hmail_Wordmark_Dark.svg")
+          manifests = list(root.rglob("manifest.webmanifest")) + list(root.rglob("manifest.json"))
+          assert any(json.loads(p.read_text()).get("name") == "Hmail" for p in manifests), "No Hmail PWA manifest"
+          brand = root / "branding"
+          original = (brand / "Hostei_Mark.svg").read_text()
+          payload = re.search(r"data:image/png;base64,[A-Za-z0-9+/=]+", original).group()
+          for theme in ("Light", "Dark"):
+              p = brand / ("Hmail_Wordmark_" + theme + ".svg")
+              ET.parse(p)
+              assert payload in p.read_text()
+              assert ">mail</text>" in p.read_text()
+          for lang in ("pt", "en"):
+              login = list((root / lang).glob("login*/index.html")) + list((root / lang).glob("login.html"))
+              assert login, "Missing " + lang + " login page"
+              assert any("Hmail" in p.read_text() for p in login)
+          print("PT/EN Hmail, PWA, and original icon verified.")
+          PY

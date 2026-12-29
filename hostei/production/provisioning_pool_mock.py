@@ -24,7 +24,7 @@ ROLE_CAPS={
  "backup_recovery":{"listFiles","readFiles","readFileRetentions"},
 }
 MAX_TENANT=2*1024**4
-MAX_POOL=100
+MAX_POOL=50 # standard 100 bucket/account theoretical ceiling, 2 per slot; actual lower
 ALERT_FREE=2
 MIN_EXPIRY=dt.timedelta(days=45)
 class GateError(Exception):pass

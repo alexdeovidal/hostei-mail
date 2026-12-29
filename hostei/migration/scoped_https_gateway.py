@@ -44,22 +44,16 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
         self.health=None
         self.storage=None
+        # Explicit activation only. Validate immutable root-owned RO policy
+        # and live aggregate before binding the listener. Default V4 unchanged.
+        if "HOSTEI_STORAGE_GUARD" in os.environ or "HOSTEI_STORAGE_GUARD_LAB" in os.environ:
+            from storage_policy import activation_requested,activate
+            if activation_requested(os.environ):self.storage=activate(config)
         super().__init__(addr,Handler)
         self.timeout=1
         if os.getenv('HOSTEI_WINDOW_HEALTH')=='true':
             check(os.getenv('HOSTEI_MEMORY_GUARD')=='true')
             self.health=WindowHealth(config['work_until'],config['expires']);self.health.start()
-        if os.getenv("HOSTEI_STORAGE_GUARD_LAB")=="true":
-            # Deliberately impossible to enable outside synthetic fixture.
-            check(os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and self.health is not None)
-            from autonomous_storage_guard import StorageAdmission
-            with open("/run/migration/storage-policy.json","rb") as f:
-                policy=json.load(f)
-            check(set(policy)=={"windowId","deadlineNs","baseline","maxRecords"} and
-                  policy["deadlineNs"]==int(config["work_until"]*1_000_000_000))
-            self.storage=StorageAdmission("/run/migration-storage",policy["windowId"],policy["deadlineNs"],
-                                          policy["baseline"],policy["maxRecords"])
-            self.storage.check()
     def storage_reserve(self,count):
         if self.storage is None:return None
         from autonomous_storage_guard import ScanRequired,WindowStopped
@@ -69,16 +63,16 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
             try:
                 self.health.admit()
                 result=self.storage.reserve(count)
-                if waited:print("SYNTHETIC_STORAGE_WAIT_RESUMED",self.storage.synthetic_snapshot(),flush=True)
+                if waited and os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_STORAGE_WAIT_RESUMED",self.storage.synthetic_snapshot(),flush=True)
                 return result
             except ScanRequired:
                 # Bounded prior to payload/APPEND; do not send another request
                 # or retry APPEND. Wait for a post-drain complete scan.
                 if not waited:
-                    print("SYNTHETIC_STORAGE_WAIT",self.storage.synthetic_snapshot(),flush=True)
+                    if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_STORAGE_WAIT",self.storage.synthetic_snapshot(),flush=True)
                     waited=True
                 if time.monotonic()>=deadline or time.time()+180>=self.cfg["work_until"]:
-                    print("SYNTHETIC_STORAGE_WAIT_EXPIRED",self.storage.synthetic_snapshot(),flush=True)
+                    if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_STORAGE_WAIT_EXPIRED",self.storage.synthetic_snapshot(),flush=True)
                     try:self.storage.abort()
                     except WindowStopped:raise ValueError("storage wait rejected")
                 time.sleep(.1)
@@ -94,7 +88,7 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         try:self.storage.release(ticket,success=success)
         except WindowStopped:pass # existing failure still propagates; sticky stop
         finally:
-            print("SYNTHETIC_STORAGE_RELEASE",self.storage.synthetic_snapshot(),flush=True)
+            if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_STORAGE_RELEASE",self.storage.synthetic_snapshot(),flush=True)
     def server_close(self):
         if self.health is not None:self.health.close()
         super().server_close()

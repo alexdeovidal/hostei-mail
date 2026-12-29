@@ -17,7 +17,7 @@ def main():
         for _ in range(4):
             slot=fixture_slot();pool.add_attested_slot(slot,custodian.sign(slot))
         app=AdminFixture(pool)
-        token,_,_=app.issue_test_session("a"*32,"master")
+        token,_=app.issue_test_session("a"*32,"master")
         html=app.render(app.sessions[token])
         with sync_playwright() as pw:
             browser=pw.chromium.launch(channel="chrome",headless=True)

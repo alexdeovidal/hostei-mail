@@ -173,7 +173,7 @@ jobs:
           HOSTEI_FIXTURE_TOTAL: ${{ matrix.total }}
         run: |
           "$RUNNER_TEMP/stress-venv/bin/python" - <<'PY'
-          import boto3
+          import boto3,os
           c=boto3.client("s3",endpoint_url="http://127.0.0.1:5000",region_name="us-east-1",aws_access_key_id="test",aws_secret_access_key="test",config=boto3.session.Config(s3={"addressing_style":"path"}))
           n=total=0
           for page in c.get_paginator("list_objects_v2").paginate(Bucket="hostei-stress-blobs"):

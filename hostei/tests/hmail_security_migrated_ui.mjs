@@ -25,9 +25,12 @@ async function screenshotLogin(theme,viewport,name) {
   const file=theme==='dark'?'HBoxAI-Logo-Escuro.svg':'HBoxAI-Logo.svg';
   await expect(logo).toHaveAttribute('src',assetRoot+'SVG/'+file,{timeout:60000});
   await expect(pg.getByText('A caixa de entrada inteligente.',{exact:true})).toBeVisible();
+  await expect(logo).toBeVisible();
+  await logo.evaluate(async e=>{await e.decode();if(!e.complete||e.naturalWidth<1||e.getBoundingClientRect().width<30)throw Error('Logo not actually rendered');});
+  await pg.waitForTimeout(700);
   assert.ok((await pg.title()).includes(brand));
   assert.ok(await pg.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
-  await pg.screenshot({path:path.join(screens,name+'.png'),fullPage:true});
+  await pg.screenshot({path:path.join(screens,name+'.png'),fullPage:true,animations:'disabled'});
   await c.close();
 }
 
@@ -37,11 +40,13 @@ try {
     for(const rel of ['SVG/HBoxAI-Logo.svg','SVG/HBoxAI-Logo-Escuro.svg','SVG/HBoxAI-Icone.svg','Web/favicon.svg','Web/icon-192.png','Web/icon-512.png','Web/icon-maskable-512.png','Web/apple-touch-icon.png']) await exactAsset(rel);
     await screenshotLogin('light',{width:1440,height:900},'login-desktop-light');
     await screenshotLogin('dark',{width:390,height:844},'login-mobile-dark');
+    await screenshotLogin('dark',{width:1440,height:900},'login-desktop-dark');
+    await screenshotLogin('light',{width:390,height:844},'login-mobile-light');
   }
-  const ctx=await browser.newContext({locale:'en-US',colorScheme:'light',viewport:{width:1440,height:900},serviceWorkers:'block'});
+  const ctx=await browser.newContext({locale:'pt-BR',colorScheme:'light',viewport:{width:1440,height:900},serviceWorkers:'block'});
   await ctx.route('**/*',r=>[WEB,JMAP].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   const p=await ctx.newPage();
-  await p.goto(WEB+'/en/login');
+  await p.goto(WEB+'/pt/login');
   await p.locator('#username').fill('migrate@example.org',{timeout:60000});
   await p.locator('#password').fill('synthetic-Migration-Auth-2026!');
   await p.locator('button[type=submit]').click();
@@ -49,12 +54,15 @@ try {
   await expect(p.getByText('alias-test',{exact:true}).filter({visible:true}).first()).toBeVisible({timeout:60000});
   if(hbox) {
     await expect(p.getByTestId('hboxai-wordmark').filter({visible:true}).first()).toBeVisible();
-    await p.screenshot({path:path.join(screens,'inbox-desktop.png'),fullPage:true});
+    await p.getByTestId('hboxai-wordmark').filter({visible:true}).first().evaluate(e=>e.decode());
+    await p.screenshot({path:path.join(screens,'inbox-desktop.png'),fullPage:true,animations:'disabled'});
     await p.getByTestId('hboxai-roadmap-trigger').filter({visible:true}).first().click();
     await expect(p.getByTestId('hboxai-roadmap')).toBeVisible();
-    await expect(p.getByText('AI disabled',{exact:true})).toBeVisible();
-    await p.screenshot({path:path.join(screens,'ai-disabled.png')});
-    await p.getByTestId('hboxai-roadmap').getByRole('button',{name:'Close'}).last().click();
+    await expect(p.getByText('IA desativada',{exact:true})).toBeVisible();
+    await p.getByTestId('hboxai-roadmap').evaluate(async e=>{await Promise.all(e.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});
+    await expect(p.getByTestId('hboxai-roadmap')).toHaveCSS('opacity','1');
+    await p.screenshot({path:path.join(screens,'ai-disabled.png'),animations:'disabled'});
+    await p.getByTestId('hboxai-roadmap').getByRole('button',{name:'Fechar'}).last().click();
     await expect(p.getByTestId('hboxai-roadmap')).toHaveCount(0);
   }
   await p.getByText('alias-test',{exact:true}).filter({visible:true}).first().click();
@@ -79,7 +87,7 @@ try {
     await expect(pg.getByTestId('account-switcher').filter({visible:true}).first()).toBeVisible({timeout:60000});
     await expect(pg.getByTestId('hboxai-roadmap-trigger').filter({visible:true}).first()).toBeVisible();
     assert.ok(await pg.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
-    await pg.screenshot({path:path.join(screens,'inbox-mobile-dark.png'),fullPage:true});
+    await pg.screenshot({path:path.join(screens,'inbox-mobile-dark.png'),fullPage:true,animations:'disabled'});
     await mobile.close();
     console.log('HBox AI exact logo, dark logo, favicon, PWA and disabled AI UI verified; screenshots synthetic only.');
   }

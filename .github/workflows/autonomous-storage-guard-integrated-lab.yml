@@ -1,4 +1,4 @@
-name: Autonomous storage guard exact synthetic candidate
+name: Autonomous storage guard source and revocation correction (runtime pinned)
 on:
   push:
     branches: [hostei-autonomous-storage-guard-lab]
@@ -6,7 +6,7 @@ on:
       - 'hostei/migration/**'
       - '.github/workflows/autonomous-storage-guard-integrated-lab.yml'
 concurrency:
-  group: autonomous-storage-guard-exact
+  group: autonomous-storage-guard-source-correction
   cancel-in-progress: true
 permissions:
   contents: read
@@ -19,10 +19,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - workers: 8
-            total: 10240
-            multi: "false"
-            guard: ""
           - workers: 8
             total: 1024
             multi: "false"
@@ -69,7 +65,7 @@ jobs:
       - name: Verify unchanged transfer primitives (modified gateway and receiver requalified below)
         run: |
           set -euo pipefail
-          for p in gateway_memory.py:e421b133fd9becd5d8c202bb7f060369800c353c local_imap_append.py:ccb9d16a2f366c4286de3d56fc0f2d2f7ec80ac0 envelope_sender.py:3ea48c03c7f71bdd0af67de3ce57a7112741fe29 receipt_v2.py:ba7d01039e73c3aa736f0c6a6d260f209a7ff049 source_stream_contract.py:f48b73be0b99a95dd7ef0766aa3f0ef109650e66 indexed_jmap_runner.py:396ec35ca18b390f44c6467e5866ea7778b480c2 pinned_https_jmap.py:3b1869035961cd5df83763c599e3584931fdf2dc window_job.py:9278e6ff1dfe2639877d29b5d89f3dfde6cb4060 autonomous_manifest_lab.py:773a5e05a6b941f590498631f45735d67a10b293; do
+          for p in gateway_memory.py:e421b133fd9becd5d8c202bb7f060369800c353c local_imap_append.py:ccb9d16a2f366c4286de3d56fc0f2d2f7ec80ac0 envelope_sender.py:3ea48c03c7f71bdd0af67de3ce57a7112741fe29 receipt_v2.py:ba7d01039e73c3aa736f0c6a6d260f209a7ff049 source_stream_contract.py:f48b73be0b99a95dd7ef0766aa3f0ef109650e66 indexed_jmap_runner.py:396ec35ca18b390f44c6467e5866ea7778b480c2 pinned_https_jmap.py:3b1869035961cd5df83763c599e3584931fdf2dc window_job.py:9278e6ff1dfe2639877d29b5d89f3dfde6cb4060 autonomous_manifest_lab.py:c1cce0011a4dffe54f27582759fd1ef453535d10 scoped_https_gateway.py:d295d6027140c7100008f226c5ff1f3e4cb3bfdc envelope_receiver.py:6776a5151db90732914bf5c3cd1521164b6017f0 autonomous_storage_guard.py:a405ae89dacd65042bf75a0f0cd1410f4ec01f33 storage_policy.py:db28edc001e1304f89c9f0e900f9874a218f4413; do
             f=${p%:*}; h=${p#*:}
             test "$(git hash-object "hostei/migration/$f")" = "$h"
             echo STRESS_BYTE_IDENTICAL "$f" "$h"

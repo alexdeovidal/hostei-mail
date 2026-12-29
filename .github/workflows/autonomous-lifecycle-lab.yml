@@ -7,6 +7,7 @@ on:
       - 'hostei/migration/test_autonomous_lifecycle_lab.py'
       - 'hostei/migration/autonomous_manifest_lab.py'
       - 'hostei/migration/test_autonomous_manifest_lab.py'
+      - 'hostei/migration/autonomous_systemd_fixture.py'
       - '.github/workflows/autonomous-lifecycle-lab.yml'
 permissions:
   contents: read
@@ -23,3 +24,26 @@ jobs:
           python3 -m compileall -q hostei/migration/autonomous_lifecycle_lab.py hostei/migration/test_autonomous_lifecycle_lab.py hostei/migration/autonomous_manifest_lab.py hostei/migration/test_autonomous_manifest_lab.py
           cd hostei/migration
           python3 -m unittest -v test_autonomous_lifecycle_lab test_autonomous_manifest_lab
+      - name: Prove detached worker and independent expiry callback (synthetic only)
+        run: |
+          set -euo pipefail
+          test "$(cat /proc/1/comm)" = systemd
+          id="hostei-autonomy-ci-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          root="/var/tmp/$id"
+          sudo install -d -m 0700 "$root"
+          script="$GITHUB_WORKSPACE/hostei/migration/autonomous_systemd_fixture.py"
+          sudo systemd-run --unit="$id-expiry" --on-active=5s --timer-property=AccuracySec=1s --setenv=HOSTEI_SYNTHETIC_FIXTURE=true --property=Restart=no --property=UMask=0077 /usr/bin/python3 "$script" rollback "$root"
+          sudo systemctl is-active "$id-expiry.timer"
+          sudo systemd-run --unit="$id-worker" --setenv=HOSTEI_SYNTHETIC_FIXTURE=true --property=Restart=no --property=UMask=0077 /usr/bin/python3 "$script" worker "$root"
+          for i in $(seq 1 25); do
+            if sudo test -f "$root/synthetic-rollback-012345.intent"; then break; fi
+            sleep 1
+          done
+          sudo systemctl show "$id-worker.service" -p ExecMainStatus -p NRestarts -p Result
+          test "$(sudo systemctl show "$id-worker.service" -p ExecMainStatus --value)" = 29
+          test "$(sudo systemctl show "$id-worker.service" -p NRestarts --value)" = 0
+          sudo env HOSTEI_SYNTHETIC_FIXTURE=true /usr/bin/python3 "$script" verify "$root"
+          if sudo systemd-run --wait --unit="$id-relaunch" --setenv=HOSTEI_SYNTHETIC_FIXTURE=true --property=Restart=no /usr/bin/python3 "$script" worker "$root"; then
+            echo "Duplicate launch should fail"; exit 1
+          fi
+          sudo env HOSTEI_SYNTHETIC_FIXTURE=true /usr/bin/python3 "$script" verify "$root"

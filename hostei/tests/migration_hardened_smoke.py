@@ -36,8 +36,17 @@ def connect(port):
         raise
     return m
 
-def canonical_flags(meta):
-    return tuple(sorted(f.decode("ascii") for f in imaplib.ParseFlags(meta) if f.lower()!=b"\\recent"))
+def canonical_flags(meta,raw):
+    flags=imaplib.ParseFlags(meta)
+    # Stalwart auto-computes these two IMAP keywords from MIME, while
+    # Dovecot does not expose them. Verify their meaning instead of
+    # mistaking them for a changed user flag. All other flags are exact.
+    computed={f.lower() for f in flags if f.lower() in (b"$hasattachment",b"$hasnoattachment")}
+    if computed:
+        has_attachment=any(email.message_from_bytes(raw,policy=policy.default).iter_attachments())
+        assert computed==({b"$hasattachment"} if has_attachment else {b"$hasnoattachment"})
+    ignore={b"\\recent",b"$hasattachment",b"$hasnoattachment"}
+    return tuple(sorted(f.decode("ascii") for f in flags if f.lower() not in ignore))
 
 def read_folder(client,name):
     typ,_=client.select(name,readonly=True)
@@ -58,7 +67,7 @@ def read_folder(client,name):
         dt=datetime.datetime.strptime(stamp.group(1).decode("ascii"),"%d-%b-%Y %H:%M:%S %z")
         raw_hash=hashlib.sha256(raw).hexdigest()
         rows.append({"uid":uid,"key":(raw_hash,int(dt.timestamp())),"raw":raw,
-            "date":'"'+stamp.group(1).decode("ascii")+'"',"flags":canonical_flags(meta)})
+            "date":'"'+stamp.group(1).decode("ascii")+'"',"flags":canonical_flags(meta,raw)})
     return rows
 
 def summary(rows):

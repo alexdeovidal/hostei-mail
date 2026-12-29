@@ -1,0 +1,75 @@
+name: Hmail Admin exact artifact scan
+on:
+  push:
+    branches: [hmail-backup-schema2-resume]
+    paths:
+      - '.github/workflows/hmail-admin-exact-scan.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18146701406
+          run-id: 52525571228
+          repository: alexdeovidal/hostei-mail
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hmail-admin-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Exact image provenance and scanner checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir admin-scan
+          zip=$(find hmail-admin-download -type f -name '*.zip' -print -quit)
+          printf '%s  %s\n' e23292edef5d996ce8498c1009f9a0154f695685fd3c8c13793b0d6081444f69 "$zip" | sha256sum -c -
+          unzip -q "$zip" -d admin-scan
+          cd admin-scan
+          sha256sum -c SHA256SUMS
+          gzip -dc image.tar.gz > image.tar
+          docker load -i image.tar
+          test "$(docker image inspect hmail-admin-canary:fixture --format '{{.Id}}')" = sha256:0b8200367a56dc5010e53f033df7d4dd7d803291722f5554f733b7b64140d9db
+          download_tool() {
+            local name="$1" ver="$2" asset
+            asset="$name"_"$ver"_linux_amd64.tar.gz
+            local sums="$name"_"$ver"_checksums.txt
+            local url="https://github.com/anchore/$name/releases/download/v$ver"
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 -o "$sums" "$url/$sums"
+            awk -v a="$asset" '$2==a || $2=="*"a {print; n++} END {if(n!=1) exit 1}' "$sums" | sha256sum -c -
+            tar -xzf "$asset" "$name"
+          }
+          download_tool syft 1.58.0
+          download_tool grype 0.124.0
+          export SYFT_CHECK_FOR_APP_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false
+          ./syft scan docker-archive:image.tar -o syft-json=SBOM.json
+          ./grype sbom:SBOM.json -o json > GRYPE.json
+          ./grype db status > DB.txt
+          python3 - <<'PY'
+          import json,collections
+          d=json.load(open("GRYPE.json"))
+          c=collections.Counter(m["vulnerability"]["severity"] for m in d["matches"])
+          print("Exact Hmail Admin artifact findings:",dict(c))
+          blockers=[]
+          for m in d["matches"]:
+              v=m["vulnerability"]
+              if v["severity"]=="Critical" or (v["severity"]=="High" and v.get("fix",{}).get("state")=="fixed"):blockers.append([v["id"],m["artifact"]["name"],m["artifact"]["version"],v["severity"]])
+          print("Critical or fixable High blockers:",blockers)
+          assert not blockers,"release_blocked"
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hmail-admin-exact-scan
+          path: |
+            ${{ runner.temp }}/admin-scan/SBOM.json
+            ${{ runner.temp }}/admin-scan/GRYPE.json
+            ${{ runner.temp }}/admin-scan/DB.txt
+          if-no-files-found: warn
+          retention-days: 7

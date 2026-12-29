@@ -203,9 +203,9 @@ def main():
             groups=defaultdict(list)
             for mid in mids:groups[c.digest(mid)].append(mid)
             old=sqlite3.connect(p/"legacy-original.sqlite");schema(old)
-            for j,raw in messages:
-                sha=hashlib.sha256(raw).hexdigest();mid=groups[sha].pop()
-                old.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",("fixture","fixture",str(j),mid,len(raw),1700000000000000000,sha,json.dumps({"$seen":True}),"verified"))
+            for j,wire in messages:
+                sha=hashlib.sha256(wire).hexdigest();mid=groups[sha].pop()
+                old.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",("fixture","fixture",str(j),mid,len(wire),1700000000000000000,sha,json.dumps({"$seen":True}),"verified"))
             old.commit();check(all(not z for z in groups.values()),"legacy exact multiplicity")
             code="""import sys,json
 sys.path.insert(0,'/')

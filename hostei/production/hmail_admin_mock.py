@@ -198,6 +198,7 @@ class AdminFixture:
                 if kind=="vps":return "CPU "+str(p["cpu_pct"])+"% · RAM "+str(p["memory_pct"])+"% · disco livre "+gb(p["disk_free_bytes"])
                 if kind=="storage":return str(p["current_objects"])+" objetos · "+gb(p["current_bytes"])
                 if kind=="backup":return p["display_state"]
+                if p.get("source")=="STALWART_QUERY_ONLY":return str(p["account_objects"])+" objetos Account · fila/uso indisponíveis"
                 return str(p["queue_depth"])+" fila · "+str(p["auth_failures_5m"])+" falhas auth/5min"
             telemetry_rows.append("<tr><td>"+esc(cs[tid]["domain"])+"</td>"+"".join("<td>"+esc(summarize(k))+"</td>" for k in ("vps","stalwart","storage","backup"))+"</tr>")
         add=self.form(s,"nova_empresa",'<label>Empresa <input name="name" maxlength="70" required placeholder="Empresa Demo"></label><label>Domínio de teste <input name="domain" required placeholder="empresa.invalid"></label><label>Estimativa GB <input name="estimated_gb" type="number" min="1" max="2000" required></label>')

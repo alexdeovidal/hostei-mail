@@ -66,6 +66,12 @@ def main():
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
         kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
         kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
+        extras=[]
+        if os.getenv("HOSTEI_FIXTURE_ACCOUNTS")=="4":
+            for user in ("carol","dave"):
+                box=Jmap(user+"@example.org")
+                k,sec=create(admin,box.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
+                extras.append((user,box,k,sec))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")
@@ -73,12 +79,12 @@ def main():
             p=pathlib.Path(tmp); p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+3300,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid]+[x[1].aid for x in extras],"expires":time.time()+3300,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org",**{x[1].aid:x[0]+"@example.org" for x in extras}},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
             (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true","-e","HOSTEI_FIXTURE_ACCOUNTS="+os.getenv("HOSTEI_FIXTURE_ACCOUNTS","2"),image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
@@ -189,7 +195,10 @@ def main():
             print("PASS exact engine: isolated gateway peer, TLS CA verification, wire readback, denied other peer, spoofed forwarding header, cross-account, admin, send and destroy")
             if os.getenv("HOSTEI_FIXTURE_TOTAL"):
                 from throughput_fixture import benchmark
-                benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
+                extra_clients=[(user,box,GatewayClient(sec,p/"tls.crt",box.aid)) for user,box,k,sec in extras]
+                for user,box,client in extra_clients:
+                    check(c.bad("/jmap/download/"+box.aid+"/fake/fixture.eml")==403 and client.bad("/jmap/download/"+alice.aid+"/fake/fixture.eml")==403,"cross extra account")
+                benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]),extra_clients)
             # New UID readback permissions are explicit. Exercise actual IMAP
             # protocol negative cases inside synthetic isolated peer, not public.
             probe_uid="""import json,sys
@@ -229,8 +238,11 @@ print('PASS_READ_ONLY_IMAP_SCOPE')
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
             check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
+            for user,box,k,sec in extras:
+                out=method(admin,"x:ApiKey/set",{"accountId":box.aid,"destroy":[k]})
+                check(k in out[1].get("destroyed",[]),"extra key revoke failed")
             for _ in range(30):
-                if c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403):break
+                if all(client.bad("/jmap/session") in (401,403) for _,_,client in extra_clients) and c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403):break
                 time.sleep(1)
             else:raise RuntimeError("revoked API keys still accepted")
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)

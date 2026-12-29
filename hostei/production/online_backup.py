@@ -196,7 +196,7 @@ def new_native_checkpoint(c):
 
 def verify_native(path):
     p=Path(path)
-    need(p.is_dir() and STAMP.fullmatch(p.name) is not None,"invalid_native_checkpoint_name")
+    need(p.is_dir() and not p.is_symlink() and STAMP.fullmatch(p.name) is not None,"invalid_native_checkpoint_name")
     manifest=p/"manifest.json"
     need(manifest.is_file() and not manifest.is_symlink(),"native_manifest_missing")
     data=load_json(manifest)
@@ -250,6 +250,7 @@ def put(s3,bucket,key,path,retain,mode,max_size):
         res=s3.put_object(Bucket=bucket,Key=key,Body=body,ContentLength=n,ContentMD5=md5,
                           ObjectLockMode=mode,ObjectLockRetainUntilDate=retain)
     need(res.get("ResponseMetadata",{}).get("HTTPStatusCode")==200,"put_not_acknowledged")
+    need(sha_md5(path)==(n,sha,md5),"local_ciphertext_changed_during_upload")
     need(res.get("VersionId") not in (None,"","null"),"backup_version_id_missing")
     return {"key":key,"version_id":res["VersionId"],"size":n,"sha256":sha,"retain_until":iso(retain),"mode":mode}
 
@@ -272,7 +273,7 @@ def upload_checkpoint(c,active,writer,native_trigger,fixture=False):
     assert_same(active,c,before)
     id=now().strftime("%Y%m%dT%H%M%SZ")+"-"+uuid.uuid4().hex
     prefix=c["backup"]["prefix"]+id+"/"
-    retention=now()+dt.timedelta(days=c["retention"]["days"])
+    retention=(now()+dt.timedelta(days=c["retention"]["days"])).replace(microsecond=0)
     scope=c["backup"]["bucket"]
     mode=c["retention"]["mode"]
     max_size=c["max_object_bytes"]

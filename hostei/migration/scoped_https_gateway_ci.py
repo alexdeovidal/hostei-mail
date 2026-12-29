@@ -259,27 +259,27 @@ def main():
                 fault_ref=hashlib.sha256(b"fixture-900001").hexdigest()
                 fault_meta={"ref":fault_ref,"sha256":hashlib.sha256(data).hexdigest(),"size":len(data),"mailboxId":fault,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
                 inject="""import json,sqlite3,sys,hashlib
-    sys.path.insert(0,'/')
-    from envelope_receiver import LocalJmap,canonical,schema
-    from local_imap_append import configure_profile,connect,mailbox_paths,append
-    request=json.load(sys.stdin);cfg=json.load(open('/run/migration/config.json'))
-    configure_profile(cfg);client=LocalJmap(cfg,'Bearer '+request['token']);e=request['meta']
-    assert client.aid==request['account'] and e['size']<=2*1024*1024
-    data=b'Subject: fixture\\r\\n\\r\\n'+b'x'*(1024*1024)
-    assert len(data)==e['size'] and hashlib.sha256(data).hexdigest()==e['sha256']
-    db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');schema(db)
-    with db:
-     db.execute('INSERT INTO envelope VALUES(?,?,?,NULL,?)',(client.aid,e['ref'],canonical(e),'pending'))
-     db.execute('INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)',(client.aid,e['ref'],'fixture-uid'))
-    i=connect(client,cfg)
-    try:
-     paths=mailbox_paths(client.call('Mailbox/get',{})['list'])
-     uv,u=append(i,paths[e['mailboxId']],e,data)
-     assert uv and u
-     # Deliberate loss of ACK persistence; no state change, no retry.
-     print('SYNTHETIC_COMMIT_ACK_DISCARDED')
-    finally:i.logout();db.close()
-    """
+sys.path.insert(0,'/')
+from envelope_receiver import LocalJmap,canonical,schema
+from local_imap_append import configure_profile,connect,mailbox_paths,append
+request=json.load(sys.stdin);cfg=json.load(open('/run/migration/config.json'))
+configure_profile(cfg);client=LocalJmap(cfg,'Bearer '+request['token']);e=request['meta']
+assert client.aid==request['account'] and e['size']<=2*1024*1024
+data=b'Subject: fixture\\r\\n\\r\\n'+b'x'*(1024*1024)
+assert len(data)==e['size'] and hashlib.sha256(data).hexdigest()==e['sha256']
+db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');schema(db)
+with db:
+ db.execute('INSERT INTO envelope VALUES(?,?,?,NULL,?)',(client.aid,e['ref'],canonical(e),'pending'))
+ db.execute('INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)',(client.aid,e['ref'],'fixture-uid'))
+i=connect(client,cfg)
+try:
+ paths=mailbox_paths(client.call('Mailbox/get',{})['list'])
+ uv,u=append(i,paths[e['mailboxId']],e,data)
+ assert uv and u
+ # Deliberate loss of ACK persistence; no state change, no retry.
+ print('SYNTHETIC_COMMIT_ACK_DISCARDED')
+finally:i.logout();db.close()
+"""
                 injected=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",inject],input=json.dumps({"token":secret,"account":alice.aid,"meta":fault_meta}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 check(injected.returncode==0 and b"SYNTHETIC_COMMIT_ACK_DISCARDED" in injected.stdout,"fault commit fixture failed")
                 check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"fault commit missing")
@@ -298,11 +298,11 @@ def main():
                     stale=json.loads(body)["verified"][0];fake="2" if stale["uidvalidity"]=="1" else "1"
                     fake_dest="imap_"+hashlib.sha256(json.dumps([alice.aid,fault,fake,stale["uid"]],separators=(",",":")).encode()).hexdigest()
                     tamper="""import sqlite3,json,sys
-        db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');a,ref,uv,dest=json.loads(sys.argv[1])
-        with db:
-         assert db.execute('UPDATE imap_receipt SET uidvalidity=? WHERE account=? AND ref=?',(uv,a,ref)).rowcount==1
-         assert db.execute('UPDATE envelope SET destination=? WHERE account=? AND ref=? AND state=?',(dest,a,ref,'verified')).rowcount==1
-        """
+db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');a,ref,uv,dest=json.loads(sys.argv[1])
+with db:
+ assert db.execute('UPDATE imap_receipt SET uidvalidity=? WHERE account=? AND ref=?',(uv,a,ref)).rowcount==1
+ assert db.execute('UPDATE envelope SET destination=? WHERE account=? AND ref=? AND state=?',(dest,a,ref,'verified')).rowcount==1
+"""
                     docker("exec","hostei-fixture-gateway","python","-c",tamper,json.dumps([alice.aid,stale["ref"],fake,fake_dest]))
                     check(envelope([(900002,data)],box=fault)[0]==403,"stale UIDVALIDITY replay admitted")
                     check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"stale UIDVALIDITY replay duplicated")
@@ -348,14 +348,14 @@ print('PASS_READ_ONLY_IMAP_SCOPE')
                 # confirm sticky STOP and rejection of entirely new envelope.
                 print("NORMAL_STRESS_CGROUP_PEAK",docker("exec","hostei-fixture-gateway","cat","/sys/fs/cgroup/memory.peak"),flush=True)
                 pressure_code="""import pathlib,time
-    p=pathlib.Path('/sys/fs/cgroup/memory.current')
-    n=180*1024*1024-int(p.read_text())
-    assert 0<n<180*1024*1024
-    b=bytearray(n)
-    for k in range(0,n,4096):b[k]=1
-    print('SYNTHETIC_PRESSURE_ALLOCATED',flush=True)
-    time.sleep(7)
-    """
+p=pathlib.Path('/sys/fs/cgroup/memory.current')
+n=180*1024*1024-int(p.read_text())
+assert 0<n<180*1024*1024
+b=bytearray(n)
+for k in range(0,n,4096):b[k]=1
+print('SYNTHETIC_PRESSURE_ALLOCATED',flush=True)
+time.sleep(7)
+"""
                 pressure=subprocess.Popen(["docker","exec","hostei-fixture-gateway","python","-c",pressure_code],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 try:
                     check(pressure.stdout.readline().strip()==b"SYNTHETIC_PRESSURE_ALLOCATED","pressure fixture allocation failed")

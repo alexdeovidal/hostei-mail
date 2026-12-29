@@ -1,8 +1,9 @@
 """Experimental bounded envelope migration receiver, synthetic CI only until approved.
 No archive path, extraction, compression, credentials or plaintext persistent files.
-One authenticated account, ≤128 records/64 MiB per batch. Engine receives local JMAP.
+One authenticated account, ≤128 records/64 MiB per batch. Engine receives bounded local TLS IMAP APPEND and JMAP readback.
 """
 import datetime,hashlib,http.client,io,json,os,re,sqlite3,struct,time,urllib.parse
+import local_imap_append as imap
 from contextlib import closing
 BASE=1024*1024
 MAX_ITEMS=128
@@ -50,6 +51,7 @@ def parse(stream,length,allowed_account):
 def schema(db):
     db.execute("PRAGMA synchronous=FULL")
     db.execute("CREATE TABLE IF NOT EXISTS envelope (account TEXT NOT NULL, ref TEXT NOT NULL, meta TEXT NOT NULL, destination TEXT, state TEXT NOT NULL, PRIMARY KEY(account,ref))")
+    db.execute("CREATE TABLE IF NOT EXISTS imap_receipt (account TEXT NOT NULL, ref TEXT NOT NULL, before_state TEXT NOT NULL, uidvalidity TEXT, uid TEXT, PRIMARY KEY(account,ref))")
 def verify(client,entry,mid):
     e=client.call("Email/get",{"ids":[mid],"properties":["id","blobId","mailboxIds","keywords","receivedAt"]})
     require(not e.get("notFound") and len(e["list"])==1 and e["list"][0]["id"]==mid);row=e["list"][0]
@@ -59,7 +61,7 @@ def verify(client,entry,mid):
 def receive(stream,length,client,db):
     # Account ID comes from the authenticated live session, never the body.
     rec,payload=parse(stream,length,client.aid)
-    boxes={x["id"] for x in client.call("Mailbox/get",{})["list"]}
+    boxes=imap.mailbox_paths(client.call("Mailbox/get",{})["list"])
     require(all(e["mailboxId"] in boxes for e in rec))
     schema(db);prior={};new=[]
     # Atomic durable reservation before touching engine.
@@ -74,22 +76,25 @@ def receive(stream,length,client,db):
                 db.execute("INSERT INTO envelope VALUES(?,?,?,NULL,'pending')",(client.aid,e["ref"],canonical(e)));new.append(i)
     results={}
     for i,mid in prior.items():verify(client,rec[i],mid);results[i]=mid
-    for start in range(0,len(new),16):
-        group=new[start:start+16];req={}
-        for i in group:
-            e=rec[i]; blob=client.upload(payload[i]);require(blob["size"]==e["size"])
-            req[str(i)]={"blobId":blob["blobId"],"mailboxIds":{e["mailboxId"]:True},"keywords":e["keywords"],"receivedAt":e["receivedAt"]}
-        answer=client.call("Email/import",{"emails":req});created=answer.get("created") or {}
-        # Even partial responses reserve returned IDs; never retry pending blindly.
-        with db:
-            for i in group:
-                key=str(i)
-                if key in created:db.execute("UPDATE envelope SET destination=? WHERE account=? AND ref=?",(created[key]["id"],client.aid,rec[i]["ref"]))
-        require(set(created)==set(req))
-        for i in group:
-            mid=created[str(i)]["id"];verify(client,rec[i],mid)
-            with db:db.execute("UPDATE envelope SET state='verified' WHERE account=? AND ref=?",(client.aid,rec[i]["ref"]))
-            results[i]=mid
+    if new:
+        i=imap.connect(client,client.cfg)
+        try:
+            for start in range(0,len(new),16):
+                group=new[start:start+16];before=imap.state(client)
+                with db:
+                    for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
+                for j in group:
+                    require(time.time()<client.cfg["expires"])
+                    e=rec[j];uidv,uid=imap.append(i,boxes[e["mailboxId"]],e,payload[j])
+                    with db:db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,e["ref"]))
+                mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))
+                with db:
+                    for j,mid in zip(group,mapped):
+                        db.execute("UPDATE envelope SET destination=?,state='verified' WHERE account=? AND ref=?",(mid,client.aid,rec[j]["ref"]))
+                        results[j]=mid
+        finally:
+            try:i.logout()
+            except Exception:pass
     require(len(results)==len(rec) and len(set(results.values()))==len(rec))
     return [{"ref":e["ref"],"destinationId":results[i],"sha256":e["sha256"],"size":e["size"]} for i,e in enumerate(rec)]
 
@@ -125,7 +130,7 @@ class LocalJmap:
             b=r.read(4*BASE+1);require(len(b)<=4*BASE);return b
         finally:c.close()
     def call(self,name,args):
-        require(name in ("Email/get","Email/import","Mailbox/get"))
+        require(name in ("Email/get","Email/changes","Mailbox/get"))
         req={"using":CAP,"methodCalls":[[name,{"accountId":self.aid,**args},"c"]]}
         r=json.loads(self.request("POST","/jmap/",canonical(req).encode(),"application/json"))
         a=r["methodResponses"][0];require(a[0]==name and a[2]=="c");return a[1]

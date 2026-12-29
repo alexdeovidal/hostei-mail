@@ -46,6 +46,9 @@ def main():
     clock=Clock();lanes=[Lane("a",100,clock=clock),Lane("b",100)]
     out=run([lambda:lanes[0],lambda:lanes[1]],clock=clock,cleanup=cleanup)
     assert out["verified"]==64 and out["waves"]==1 and len(lanes[0].plans)==1
+    lanes=[Lane("a",100),Lane("b",100,20*MIB)]
+    out=run([lambda:lanes[0],lambda:lanes[1]],cleanup=cleanup)
+    assert out["verified"]==0 and out["status"]=="PILOT_NO_TWO_CANDIDATES" and all(l.cursor==0 for l in lanes)
     lanes=[Lane("a",100),Lane("a",100)]
     out=run([lambda:lanes[0],lambda:lanes[1]],cleanup=cleanup)
     assert out["verified"]==0 and out["status"]=="RECONCILE_PENDING" and all(l.closed for l in lanes)

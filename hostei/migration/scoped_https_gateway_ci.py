@@ -17,14 +17,14 @@ class GatewayClient(Jmap):
     def __init__(self,key,cert,aid):
         self.auth="Bearer "+key
         self.hostname="mail.example.org";self.port=8443
-        self.ctx=ssl.create_default_context(cafile=str(cert))
-        self.session=json.loads(self.request("GET","/jmap/session"))
+        self.ctx=ssl.create_default_context(cafile=str(cert));self.timeout=3
+        self.session=json.loads(self.request("GET","/jmap/session"));self.timeout=180
         self.aid=self.session["primaryAccounts"][CAP[1]]
         check(self.aid==aid and set(self.session["accounts"])=={aid},"wrong account")
         self.api="/jmap/"
         self.upload=urllib.parse.urlsplit(self.session["uploadUrl"].replace("{accountId}",aid)).path
     def conn(self):
-        return http.client.HTTPSConnection(GATE,8443,timeout=180,context=self.ctx)
+        return http.client.HTTPSConnection(GATE,8443,timeout=self.timeout,context=self.ctx)
     def connection(self):return self.conn()
     def request(self,method,path,body=None,headers=None,stream=None,length=None):
         c=self.conn()
@@ -81,6 +81,7 @@ def main():
             docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
+                check(docker("inspect","hostei-fixture-gateway","--format","{{.State.Running}}")=="true","gateway process exited")
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
                 except (OSError,http.client.HTTPException) as e:last=e;time.sleep(1)
             else:raise RuntimeError("gateway failed to start")

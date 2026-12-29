@@ -7,6 +7,8 @@ backup read credentials on production writer. Moto tests only, not real B2.
 import base64
 import hashlib
 import re
+import ipaddress
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta
 from contextlib import suppress
 from backup_schema2_prototype import (
@@ -26,14 +28,26 @@ def safe_request(client,method,**kw):
          "s3_status_"+method)
     return result
 
-def validate_client(client,bucket,fixture=False):
+def validate_client(client,bucket,fixture=False,fixture_endpoint=None):
     need(isinstance(bucket,str) and BUCKET.fullmatch(bucket),"bucket_scope")
     endpoint=client.meta.endpoint_url.rstrip("/")
     if fixture:
         import os
         need(os.environ.get("GITHUB_ACTIONS")=="true" and
              os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted","fixture_runner_required")
-        need(re.fullmatch(r"http://127\.0\.0\.1:\d+",endpoint),"fixture_loopback_required")
+        if fixture_endpoint is None:
+            need(re.fullmatch(r"http://127\.0\.0\.1:\d+",endpoint),"fixture_loopback_required")
+        else:
+            # Native fixture containers have --internal bridge and no
+            # published ports; expected IP is read from Docker inspect.
+            u=urlsplit(endpoint)
+            try:
+                addr=ipaddress.IPv4Address(u.hostname)
+            except Exception:
+                raise GateError("fixture_private_endpoint_required") from None
+            need(endpoint==fixture_endpoint and u.scheme=="http" and u.port==5000
+                 and not u.username and not u.password and not u.path and not u.query
+                 and addr in ipaddress.IPv4Network("172.16.0.0/12"),"fixture_private_endpoint_required")
     else:
         need(re.fullmatch(r"https://s3\.[a-z0-9]+(?:-[a-z0-9]+)+\.backblazeb2\.com",endpoint),
              "b2_https_endpoint_required")
@@ -45,8 +59,8 @@ def check_version(version):
     need(opaque_version(version),"s3_exact_version_required")
 
 class S3BackupWriter:
-    def __init__(self,client,bucket,installation,fixture=False):
-        validate_client(client,bucket,fixture)
+    def __init__(self,client,bucket,installation,fixture=False,fixture_endpoint=None):
+        validate_client(client,bucket,fixture,fixture_endpoint)
         # PUT with ambiguous response must not be retried by transport,
         # lest object-version duplicates be created without a receipt.
         config=client.meta.config.retries or {}
@@ -67,8 +81,8 @@ class S3BackupWriter:
         return Ref(key,version,len(data),sha256,mode,horizon)
 
 class S3BackupReader:
-    def __init__(self,client,bucket,installation,fixture=False):
-        validate_client(client,bucket,fixture)
+    def __init__(self,client,bucket,installation,fixture=False,fixture_endpoint=None):
+        validate_client(client,bucket,fixture,fixture_endpoint)
         self.client,self.bucket,self.prefix=client,bucket,scope(installation)
     def prove(self,key,version):
         check_key(key,self.prefix);check_version(version)
@@ -110,8 +124,8 @@ class S3SourceReader:
     """Read exact version supplied by authoritative snapshot inventory.
     list_stable_latest is only for independently quiesced/isolated fixtures;
     source snapshot-to-blob closure in production remains a separate gate."""
-    def __init__(self,client,bucket,prefix="production/",fixture=False):
-        validate_client(client,bucket,fixture)
+    def __init__(self,client,bucket,prefix="production/",fixture=False,fixture_endpoint=None):
+        validate_client(client,bucket,fixture,fixture_endpoint)
         need(prefix=="production/","active_prefix_required")
         self.client,self.bucket,self.prefix=client,bucket,prefix
     def list_stable_latest(self):
@@ -132,6 +146,14 @@ class S3SourceReader:
             raise
         except Exception:
             raise GateError("active_inventory_read_failed") from None
+    def prove_exact(self,item):
+        """Availability only: this HEAD does not establish no-purge retention."""
+        need(item.kind=="blob","active_source_only_opaque_blob")
+        check_key(item.key,self.prefix);check_version(item.source_version)
+        p=safe_request(self.client,"head_object",Bucket=self.bucket,Key=item.key,VersionId=item.source_version)
+        need(p.get("VersionId")==item.source_version and p.get("ContentLength")==item.size,
+             "active_exact_version_or_size")
+        return True
     def read(self,item):
         need(item.kind=="blob","active_source_only_opaque_blob")
         check_key(item.key,self.prefix);check_version(item.source_version)

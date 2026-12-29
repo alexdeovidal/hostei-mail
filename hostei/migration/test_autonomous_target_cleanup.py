@@ -23,6 +23,8 @@ class TestCleanup(unittest.TestCase):
     def test_nft_counter_runtime_only(self):
         self.assertEqual(digest_expr([{'counter':{'packets':0,'bytes':0}},{'accept':None}]),digest_expr([{'counter':{'packets':23,'bytes':800}},{'accept':None}]))
         self.assertNotEqual(digest_expr([{'counter':{'packets':0,'bytes':0}},{'accept':None}]),digest_expr([{'counter':{'packets':23,'bytes':800}},{'drop':None}]))
+    def test_key_id_account_local(self):
+        p=self.make();p['keys']=[{'accountId':'A','keyId':'same'},{'accountId':'B','keyId':'same'}];o=Ops(p);self.assertTrue(revoke(p,o));self.assertEqual([x for x in o.actions if x[0]=='key'],[('key','A','same'),('key','B','same')]);self.assertTrue(verify(p,o)['keys_revoked'])
     def test_exact_revoke_and_independent_repeat(self):
         p=self.make();o=Ops(p);self.assertTrue(revoke(p,o));e=verify(p,o);self.assertEqual(e["pending"],1);self.assertEqual(e["verified"],1)
         self.assertEqual([x[0] for x in o.actions],["gateway","rule","disconnect","network","key","key"]);n=len(o.actions);self.assertTrue(revoke(p,o));self.assertEqual(len(o.actions),n);self.assertEqual(verify(p,o),e)

@@ -18,5 +18,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: docker build --file hostei/production/Dockerfile.hmail-admin --tag hmail-admin-canary:fixture .
       - run: docker run --rm --entrypoint python -v "$PWD/hostei/production/test_hmail_admin_canary.py:/app/test_hmail_admin_canary.py:ro" hmail-admin-canary:fixture /app/test_hmail_admin_canary.py
-      - name: Record immutable image identity
-        run: docker image inspect hmail-admin-canary:fixture --format '{{.Id}}'
+      - name: Private runtime resource and HTTP gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name hmail-admin-fixture --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus .25 --pids-limit 64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m -p 127.0.0.1:18091:8080 -e HMAIL_ACCESS_TEAM=fixture -e HMAIL_ACCESS_AUD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -e HMAIL_OWNER_EMAIL=owner@example.invalid -e HMAIL_OWNER_SUB=12345678-1234-1234-1234-123456789012 -e HMAIL_TENANT=11111111111111111111111111111111 hmail-admin-canary:fixture
+          trap 'docker rm -f hmail-admin-fixture' EXIT
+          for i in $(seq 1 30); do test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.hmail.hostei.com.br' http://127.0.0.1:18091/ || true)" = 403 && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.hmail.hostei.com.br' http://127.0.0.1:18091/)" = 403
+          test "$(docker port hmail-admin-fixture 8080/tcp)" = '127.0.0.1:18091'
+          docker stats --no-stream --format '{{.MemUsage}} {{.CPUPerc}}' hmail-admin-fixture
+          docker image inspect hmail-admin-canary:fixture --format '{{.Id}} {{.Size}}'
+      - name: Export immutable image and digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hmail-admin-artifact"
+          cd "$RUNNER_TEMP/hmail-admin-artifact"
+          docker image inspect hmail-admin-canary:fixture --format '{{.Id}} {{.Size}}' > IMAGE-ID.txt
+          docker save hmail-admin-canary:fixture | gzip > image.tar.gz
+          sha256sum image.tar.gz IMAGE-ID.txt > SHA256SUMS
+          du -h image.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hmail-admin-canary-image
+          path: ${{ runner.temp }}/hmail-admin-artifact/
+          if-no-files-found: error
+          retention-days: 7

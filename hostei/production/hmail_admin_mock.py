@@ -12,6 +12,7 @@ import time
 import uuid
 from urllib.parse import parse_qs
 from dataclasses import dataclass
+from pathlib import Path
 from provisioning_pool_mock import GateError, need
 
 ORIGIN="https://admin.hmail-fixture.invalid"
@@ -28,6 +29,12 @@ ACTIONS={
 }
 DOMAIN=re.compile(r"[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?\.invalid")
 OPAQUE=re.compile(r"[0-9a-f]{32}")
+
+def brand_mark():
+    raw=(Path(__file__).resolve().parents[2]/'public/branding/Hostei_Mark.svg').read_bytes()
+    # Original transparent official icon approved for Hmail; exact Git blob.
+    need(hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\\x00'+raw).hexdigest()=='3c0535fe112ebac352d10bc1bdc6f8ebc9b0f9a3','branding_pin')
+    return raw.decode('utf-8')
 
 def esc(v):return html.escape(str(v),quote=True)
 def uid():return uuid.uuid4().hex
@@ -80,7 +87,7 @@ class AdminFixture:
     def _respond(self,start,status,body,headers=None):
         # Browser app and API are deliberately not CORS-enabled.
         base=[("Content-Type","text/html; charset=utf-8"),("Cache-Control","no-store"),
-              ("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+              ("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
               ("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),
               ("X-Frame-Options","DENY"),("Permissions-Policy","camera=(), microphone=(), geolocation=()")]
         start(status,base+(headers or []));return [body.encode("utf-8")]
@@ -165,8 +172,8 @@ class AdminFixture:
             queue.append('<tr><td>'+esc(ACTIONS[r["action"]])+'</td><td>'+esc(r["stage"])+'</td><td>'+approve+'</td></tr>')
         add=self.form(s,"nova_empresa",'<label>Empresa <input name="name" maxlength="70" required placeholder="Empresa Demo"></label><label>Domínio de teste <input name="domain" required placeholder="empresa.invalid"></label><label>Estimativa GB <input name="estimated_gb" type="number" min="1" max="2000" required></label>')
         return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hmail Admin</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#182738;font:15px system-ui,sans-serif}header{background:#18324e;color:white;padding:24px 5%;display:flex;justify-content:space-between;align-items:center}header strong{font-size:27px}header span{font-size:13px;color:#a8c5dd}main{max-width:1440px;margin:auto;padding:24px 5%}.demo{background:#fff6df;color:#8a5b08;border:1px solid #f2d79b;padding:12px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0}.metric,.section{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px}.metric>*{display:block}.metric strong{font-size:31px;color:#163c73;margin:6px 0}.metric span{color:#64748b}.section{margin-bottom:18px;overflow-x:auto}.section h2{margin:0 0 15px;font-size:20px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{color:#536981;background:#eef4fa;padding:10px}td{border-bottom:1px solid #e5ebf1;padding:12px;vertical-align:top}.badge{padding:4px 8px;border-radius:20px;white-space:nowrap;display:inline-block;font-size:12px}.ok{background:#dcfce7;color:#166534}.warn{background:#fef3c7;color:#854d0e}form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0}label{display:block;font-size:13px}input{display:block;padding:9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px}button{background:#225a9f;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer}summary{color:#225a9f;cursor:pointer}footer{color:#64748b;font-size:13px} @media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:14px}table{min-width:760px}}
-</style></head><body><header><div><strong>Hmail Admin</strong><br><span>Central de gestão corporativa · separada do webmail</span></div><span>Perfil: """+esc(s.role)+""" · MFA simulado</span></header><main>
+*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#182738;font:15px system-ui,sans-serif}header{background:#006B9E;color:white;padding:24px 5%;display:flex;justify-content:space-between;align-items:center}header strong{font-size:27px}header span{font-size:13px;color:#e4f5ff}.brand{display:flex;align-items:center;gap:12px}.brand svg{width:42px;height:40px;flex:none}main{max-width:1440px;margin:auto;padding:24px 5%}.demo{background:#fff6df;color:#8a5b08;border:1px solid #f2d79b;padding:12px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0}.metric,.section{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px}.metric>*{display:block}.metric strong{font-size:31px;color:#006B9E;margin:6px 0}.metric span{color:#64748b}.section{margin-bottom:18px;overflow-x:auto}.section h2{margin:0 0 15px;font-size:20px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{color:#536981;background:#eef4fa;padding:10px}td{border-bottom:1px solid #e5ebf1;padding:12px;vertical-align:top}.badge{padding:4px 8px;border-radius:20px;white-space:nowrap;display:inline-block;font-size:12px}.ok{background:#dcfce7;color:#166534}.warn{background:#fef3c7;color:#854d0e}form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0}label{display:block;font-size:13px}input{display:block;padding:9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px}button{background:#006B9E;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer}summary{color:#006B9E;cursor:pointer}footer{color:#64748b;font-size:13px} @media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:14px}table{min-width:760px}}
+</style></head><body><header><div class='brand'>"""+brand_mark()+"""<div><strong>Hmail Admin</strong><br><span>Central de gestão corporativa · separada do webmail</span></div></div><span>Perfil: """+esc(s.role)+""" · MFA simulado</span></header><main>
 <div class="demo"><strong>DEMONSTRAÇÃO ISOLADA</strong> · Dados fictícios; nenhum acesso a mensagens, credenciais, VPS, DNS ou Backblaze real. As ações apenas registram solicitações.</div>
 <div class="grid">"""+"".join(cards)+"""</div>
 <div class="section"><h2>Empresas e domínios</h2>"""+add+"""<table><thead><tr><th>Empresa</th><th>Onboarding</th><th>VPS</th><th>Usuários · quota</th><th>Backup · restore</th><th>Segurança</th><th>Ações</th></tr></thead><tbody>"""+"".join(table)+"""</tbody></table></div>

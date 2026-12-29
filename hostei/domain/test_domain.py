@@ -75,7 +75,7 @@ def request(host,path,*,method="GET",extra=(),payload=None):
                 k,v=line.split(":",1);parsed.setdefault(k.lower(),[]).append(v.strip())
         return int(code),parsed,body.read_text(errors="replace")
 
-def run_http():
+def check_cors():
     # Origin allowlist deliberately excludes unregistered www and admin,
     # sibling, port, null, suffix spoofing and HTTP.
     for origin in ORIGINS+["https://www.hboxai.com","https://admin.hboxai.com",
@@ -92,6 +92,7 @@ def run_http():
             assert h2.get("access-control-allow-origin")==[origin],(actual,origin)
             assert "origin" in ",".join(h2.get("vary",[])).lower(),(actual,origin)
         else:assert not h.get("access-control-allow-origin"),origin
+def check_routes():
     for host,route in [(APEX,"/admin"),(APEX,"/pt/admin"),(APEX,"/api/admin/settings"),
                        (APEX,"/setup"),(APEX,"/api/health/live"),(JMAP,"/admin"),
                        (JMAP,"/api"),(ADMIN,"/"),("www."+APEX,"/api/auth/session")]:
@@ -102,6 +103,7 @@ def run_http():
         c,h,_=request(host,"/pt/login");assert c==200,(host,c)
         csp=" ".join(h.get("content-security-policy",[]));assert "frame-ancestors 'none'" in csp and "script-src" in csp
         if host==APEX:assert h["cache-control"]==["private, no-store"]
+def check_sessions():
     payload={"serverUrl":"http://127.0.0.1:18080","username":"migrate@example.org",
              "password":"synthetic-Migration-Auth-2026!","remember":False}
     def login(host):
@@ -128,6 +130,16 @@ def run_http():
           "Origin: "+origin,"Sec-Fetch-Site: "+site,"Cookie: "+new],payload=payload)
         assert c==403,(origin,c)
     assert request(APEX,"/api/auth/session",extra=["Cookie: "+new])[0]==200
+def run_http():
+    # Run independent groups even if one fails; report only status, never cookies.
+    failures=[]
+    for check in (check_cors,check_routes,check_sessions):
+        try:
+            check();print("PASS:",check.__name__)
+        except Exception as exc:
+            import traceback
+            traceback.print_exc();failures.append(check.__name__)
+    assert not failures,"fixture groups failed: "+",".join(failures)
     print("PASS: pinned dual-origin service, exact CORS, deny routes, safe www redirect, CSP, secure host-only cookies, replay rejection, CSRF and retained legacy session")
 
 if __name__=="__main__":

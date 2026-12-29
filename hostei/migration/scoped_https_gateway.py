@@ -35,7 +35,9 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
     allow_reuse_address=True
     def __init__(self,addr,config):
         self.cfg=config
-        self.slots=threading.BoundedSemaphore(4)
+        self.max_envelopes=int(os.getenv("HOSTEI_FIXTURE_ACCOUNTS","2")) if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" else 2
+        check(self.max_envelopes in (2,4))
+        self.slots=threading.BoundedSemaphore(self.max_envelopes+2)
         self.envelope_mutex=threading.Lock()
         self.envelopes={}
         self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
@@ -43,7 +45,7 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         self.timeout=1
     def reserve_envelope(self,aid,length):
         with self.envelope_mutex:
-            check(aid not in self.envelopes and len(self.envelopes)<2)
+            check(aid not in self.envelopes and len(self.envelopes)<self.max_envelopes)
             check(sum(self.envelopes.values())+length<=self.envelope_budget)
             self.envelopes[aid]=length
     def release_envelope(self,aid):

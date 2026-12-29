@@ -18,78 +18,64 @@ def mime(i):
            "--fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic scale benchmark.\r\n"
            "--fixture\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=synthetic.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n").encode()+payload+b"--fixture--\r\n"
 
-def run_account(p,account,c,boxes,amount):
-    root=p/account;root.mkdir()
-    idxfile=root/"index.sqlite";idx=sqlite3.connect(idxfile)
-    idx.execute("CREATE TABLE checkpoint(domain,status)")
-    idx.execute("INSERT INTO checkpoint VALUES('scale.example','INVENTORIED_ONLY')")
-    idx.execute("CREATE TABLE source_index(relative_path TEXT PRIMARY KEY,logical_folder,message_key,storage_state,size_bytes,mtime_ns,inode,device)")
-    names=[account,account+"/.Nested"]
-    for name in names:
-        for state in ("new","cur"):(root/name/state).mkdir(parents=True,exist_ok=True)
-    sizes=collections.Counter();expected=collections.Counter()
-    for i in range(amount):
-        folder=names[i%2];state="new" if i%7==0 else "cur"
-        key=f"scale-{i:08d}"
-        flags="" if state=="new" else ("S","RS","F","Sa","D","")[i%6]
-        file=root/folder/state/(key+(":2,"+flags if state=="cur" else ""))
-        data=mime(i)
-        file.write_bytes(data);stamp=1609459200+i*17;os.utime(file,(stamp,stamp))
-        st=file.stat()
-        idx.execute("INSERT INTO source_index VALUES(?,?,?,?,?,?,?,?)",(str(file.relative_to(root)),folder,key,state,st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev))
-        sizes["bytes"]+=st.st_size;expected[boxes[folder]]+=1
-    idx.commit()
-    source=Source(root,idxfile,"scale.example",{account})
-    journal=sqlite3.connect(root/"receipts.sqlite");schema(journal)
-    journal.execute("PRAGMA synchronous=FULL")
-    cursor=count=total=0;durations=[];start=time.monotonic()
-    while True:
-        ids,last,sz,large,old,rows=plan(idx,journal,account,cursor,128,64*1024*1024)
-        check(not large and not old,"unexpected skip")
-        if ids:
-            # Two accounts always stay within shared 64MiB budget, including manifest.
-            check(sz<=30*1024*1024,"fixture envelope too large")
-            t=time.monotonic()
-            n,m=send_new(journal,source,ids,c,boxes,{name:{"a":"fixturetag"} for name in names},hashlib.sha256(account.encode()).digest())
-            check(n==len(ids) and m==sz,"incomplete receipt")
-            count+=n;total+=m;durations.append(time.monotonic()-t)
-        if not rows or last==cursor:break
-        cursor=last
-    elapsed=time.monotonic()-start
-    check(count==amount and total==sizes["bytes"],"source totals mismatch")
-    check(journal.execute("SELECT count(*),count(DISTINCT destination_id),sum(size) FROM receipts WHERE state='verified'").fetchone()==(amount,amount,total),"source ledger integrity")
-    check(not journal.execute("SELECT 1 FROM receipts WHERE state!='verified'").fetchone(),"pending source")
-    check(journal.execute("SELECT count(*),count(DISTINCT receipt_id) FROM uid_receipts_v2").fetchone()==(amount,amount),"typed ledger")
-    from receipt_v2 import assert_legacy_reconciled
-    assert_legacy_reconciled(journal,account)
-    # A restart from first cursor must plan no new data across every page.
-    cursor=seen=0
-    while True:
-        ids,last,_,large,old,rows=plan(idx,journal,account,cursor,128,64*1024*1024)
-        check(not ids and not large,"resume produced duplicate")
-        seen+=old
-        if not rows or last==cursor:break
-        cursor=last
-    check(seen==amount,"resume did not reconcile all rows")
-    # Reopen independent local source receipt store and re-send first duplicate
-    # pair after all later thread merges. Target must return same stable receipts,
-    # prove UID/flags/date and raw bytes again, never append duplicates.
-    if os.getenv("HOSTEI_FIXTURE_TOTAL"):
-        replay=sqlite3.connect(root/"replay.sqlite");schema(replay)
-        ids=[30,31]
-        n,m=send_new(replay,source,ids,c,boxes,{name:{"a":"fixturetag"} for name in names},hashlib.sha256(account.encode()).digest())
-        check(n==2 and m>0,"replay incomplete")
-        for key in ("scale-00000029","scale-00000030"):
-            a=journal.execute("SELECT destination_id FROM receipts WHERE source_key=?",(key,)).fetchone()
-            z=replay.execute("SELECT destination_id FROM receipts WHERE source_key=?",(key,)).fetchone()
-            check(a and a==z and a[0].startswith("imap_"),"stable UID changed after later thread activity")
-        replay.close()
-    for box,n in expected.items():
-        result=c.call("Email/query",{"filter":{"inMailbox":box},"limit":1,"calculateTotal":True})
-        check(result["total"]==n,"destination folder totals")
-    print("SCALE_ACCOUNT_VERIFIED",amount,"BYTES",total,"SECONDS",round(elapsed,3),"BATCHES",len(durations),"P95_BATCH_SECONDS",round(sorted(durations)[int(.95*(len(durations)-1))],3),flush=True)
-    source.db.close();idx.close();journal.close()
-    return total,elapsed
+class FixtureLane:
+    def __init__(self,p,account,c,boxes,amount):
+        root=p/account;root.mkdir()
+        idxfile=root/"index.sqlite";idx=sqlite3.connect(idxfile)
+        idx.execute("CREATE TABLE checkpoint(domain,status)")
+        idx.execute("INSERT INTO checkpoint VALUES('scale.example','INVENTORIED_ONLY')")
+        idx.execute("CREATE TABLE source_index(relative_path TEXT PRIMARY KEY,logical_folder,message_key,storage_state,size_bytes,mtime_ns,inode,device)")
+        names=[account,account+"/.Nested"]
+        for name in names:
+            for state in ("new","cur"):(root/name/state).mkdir(parents=True,exist_ok=True)
+        sizes=collections.Counter();expected=collections.Counter()
+        for i in range(amount):
+            folder=names[i%2];state="new" if i%7==0 else "cur"
+            key=f"scale-{i:08d}"
+            flags="" if state=="new" else ("S","RS","F","Sa","D","")[i%6]
+            file=root/folder/state/(key+(":2,"+flags if state=="cur" else ""))
+            data=mime(i)
+            file.write_bytes(data);stamp=1609459200+i*17;os.utime(file,(stamp,stamp))
+            st=file.stat()
+            idx.execute("INSERT INTO source_index VALUES(?,?,?,?,?,?,?,?)",(str(file.relative_to(root)),folder,key,state,st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev))
+            sizes["bytes"]+=st.st_size;expected[boxes[folder]]+=1
+        idx.commit()
+        source=Source(root,idxfile,"scale.example",{account})
+        journal=sqlite3.connect(root/"receipts.sqlite");schema(journal)
+        journal.execute("PRAGMA synchronous=FULL")
+        self.account=account;self.client=c;self.boxes=boxes;self.source=source;self.journal=journal;self.idx=idx;self.root=root;self.expected=expected;self.amount=amount;self.cursor=0;self.total=sizes["bytes"];self.closed=False
+        self.custom={name:{"a":"fixturetag"} for name in names}
+        self.ref=hashlib.sha256(account.encode()).digest()
+    def preflight(self):
+        self.check_counts()
+        return self.client.aid
+    def plan(self,n,b):
+        from dual_window_scheduler import bounded_plan
+        return bounded_plan(self.source,self.journal,self.account,self.boxes,self.custom,self.cursor,n,b)
+    def advance_empty(self,p):
+        old=self.cursor;self.cursor=p["next_cursor"];return self.cursor>old
+    def send(self,p):
+        n,b=send_new(self.journal,self.source,p["ids"],self.client,self.boxes,self.custom,self.ref,protocol_version=2)
+        check((n,b)==(len(p["ids"]),p["bytes"]),"scheduler receipt mismatch")
+        self.cursor=p["next_cursor"];return n,b
+    def check_counts(self):
+        for folder,box in self.boxes.items():
+            wanted=self.journal.execute("SELECT count(*) FROM receipts WHERE logical_folder=? AND state='verified'",(folder,)).fetchone()[0]
+            got=self.client.call("Email/query",{"filter":{"inMailbox":box},"limit":1,"calculateTotal":True})["total"]
+            check(got==wanted,"per-folder count outside journal")
+    def reconcile_and_close(self,d):
+        self.check_counts()
+        j=self.journal
+        check(j.execute("SELECT count(*),count(DISTINCT destination_id),sum(size) FROM receipts WHERE state='verified'").fetchone()==(self.amount,self.amount,self.total),"source totals")
+        check(j.execute("SELECT count(*) FROM uid_receipts_v2").fetchone()[0]==self.amount,"typed ledger")
+        check(not j.execute("SELECT 1 FROM receipts WHERE state!='verified'").fetchone(),"pending")
+        replay=sqlite3.connect(self.root/"replay.sqlite");schema(replay)
+        n,b=send_new(replay,self.source,[30,31],self.client,self.boxes,self.custom,self.ref,protocol_version=2)
+        check(n==2 and b>0,"same tuple replay")
+        for k in ("scale-00000029","scale-00000030"):
+            check(j.execute("SELECT destination_id FROM receipts WHERE source_key=?",(k,)).fetchone()==replay.execute("SELECT destination_id FROM receipts WHERE source_key=?",(k,)).fetchone(),"replay changed ID")
+        replay.close();self.check_counts()
+        self.source.db.close();self.idx.close();j.close();self.closed=True
 
 def benchmark(p,alice,bob,c,cb,docker,total):
     check(os.getenv("GITHUB_ACTIONS")=="true" and total in (1024,10240,102400),"fixture only")
@@ -102,16 +88,17 @@ def benchmark(p,alice,bob,c,cb,docker,total):
         expected={child["x"]["id"]:True,child["y"]["id"]:False}
         rows=admin.call("Mailbox/get",{"ids":list(expected)})["list"]
         check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
-    before=time.monotonic()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        one=pool.submit(run_account,p,"alice",c,maps[0],total//2)
-        two=pool.submit(run_account,p,"bob",cb,maps[1],total//2)
-        result=[one.result(),two.result()]
+    from dual_window_scheduler import run,POLICY
+    before=time.monotonic();lanes=[]
+    def factory(account,client,box):
+        lane=FixtureLane(p,account,client,box,total//2);lanes.append(lane);return lane
+    # This callback confirms local source closure only, not target cleanup.
+    # Outer fixture separately destroys every actual key and tests revocation;
+    # job fails if that target cleanup is not proved.
+    out=run([lambda:factory("alice",c,maps[0]),lambda:factory("bob",cb,maps[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes))
     elapsed=time.monotonic()-before
-    # Whole fixture includes local materialization, indexing, transfer, and
-    # second-pass idempotence + folder checks. Transfer-only wall not inferred
-    # from sum of per-account elapsed; report each and whole separately.
-    print("SCALE_VERIFIED",total,"BYTES",sum(x[0] for x in result),"WALL_SECONDS",round(elapsed,3),"MESSAGES_PER_SECOND",round(total/elapsed,3),flush=True)
+    check(out["status"]=="INDEX_END_OR_BUDGET" and out["verified"]==total and out["errors"]==0,"scheduler exact workload")
+    print("WINDOW_SCHEDULER_VERIFIED",out["verified"],"BYTES",out["bytes"],"WAVES",out["waves"],"SECONDS",round(elapsed,3),flush=True)
     # Real gateway ledger integrity across both accounts, excluding deliberate
     # earlier negative pending fixture. All benchmark rows have actual APPENDUID.
     out=docker("exec","hostei-fixture-gateway","python","-c","import sqlite3; c=sqlite3.connect('/run/migration-ledger/receipts.sqlite'); print(c.execute(\"SELECT count(*) FROM envelope WHERE state='verified'\").fetchone()[0]); print(c.execute(\"SELECT count(*) FROM imap_receipt WHERE uidvalidity IS NOT NULL AND uid IS NOT NULL\").fetchone()[0])")

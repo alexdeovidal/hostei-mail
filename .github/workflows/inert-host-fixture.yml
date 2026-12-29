@@ -19,4 +19,4 @@ jobs:
           d="/var/tmp/hostei-inert-fixture-code-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
           sudo install -d -m0700 "$d"
           for f in autonomous_entrypoint.py autonomous_source_candidate.py autonomous_monitor_candidate.py autonomous_target_local_candidate.py autonomous_target_cleanup.py autonomous_rollback_candidate.py autonomous_manifest_prepare.py autonomous_lifecycle_lab.py autonomous_manifest_lab.py autonomous_composed_lab.py autonomous_b2_monitor_lab.py automated_window.py envelope_job.py source_stream_contract.py window_root_adapter.py window_health.py dual_window_scheduler.py window_job.py envelope_sender.py indexed_jmap_runner.py pinned_https_jmap.py receipt_v2.py gateway_memory.py boot_recovery_candidate.py inert_host_fixture.py inert_host_runner.sh; do sudo install -m0600 "hostei/migration/$f" "$d/$f"; done
-          sudo env HOSTEI_INERT_FIXTURE=true bash "$d/inert_host_runner.sh" "$d" "hostei-inert-autonomy-ci-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          sudo env HOSTEI_INERT_FIXTURE=true bash "$d/inert_host_runner.sh" "$d" "hostei-inert-autonomy-ci-fixture-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"

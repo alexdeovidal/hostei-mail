@@ -3,6 +3,7 @@ import datetime,hashlib,http.client,io,json,os,pathlib,ssl,sqlite3,struct,subpro
 from envelope_sender import send_new
 from source_stream_contract import Source
 from indexed_jmap_runner import schema
+from envelope_job import plan
 from concurrent.futures import ThreadPoolExecutor
 from jmap_stream_ci import Jmap,CAP,check
 from scoped_key_ci import raw,method,create
@@ -102,6 +103,13 @@ def main():
             check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
             check(envelope([(18,b"Subject: wrong\\r\\n\\r\\nfixture")],account=bob.aid)[0]==403,"wrong account accepted")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"negative tests created data")
+            pending_data=b"Subject: pending\\r\\n\\r\\nfixture";p_ref=hashlib.sha256(b"fixture-20").hexdigest()
+            p_meta={"ref":p_ref,"sha256":hashlib.sha256(pending_data).hexdigest(),"size":len(pending_data),"mailboxId":folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
+            p_row=[alice.aid,p_ref,json.dumps(p_meta,sort_keys=True,separators=(",",":"),ensure_ascii=True),None,"pending"]
+            docker("exec","hostei-fixture-gateway","python","-c","import json,sqlite3,sys; c=sqlite3.connect(\x27/run/migration-ledger/receipts.sqlite\x27); c.execute(\x27INSERT INTO envelope VALUES(?,?,?,?,?)\x27,json.loads(sys.argv[1])); c.commit()",json.dumps(p_row))
+            check(envelope([(20,pending_data)])[0]==403,"pending replay allowed")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"pending replay created duplicate")
+            print("PASS pending target journal fails closed")
             child=alice.call("Mailbox/set",{"create":{"x":{"name":"Migração & arquivos","parentId":folder,"isSubscribed":True}}})["created"]["x"]["id"]
             stat,_=envelope([(19,data)],box=child);check(stat==200,"nested unicode mailbox failed")
             check(len(c.call("Email/query",{"filter":{"inMailbox":child}})["ids"])==1,"nested folder mismatch")
@@ -117,6 +125,8 @@ def main():
                 st=file.stat();index.execute("INSERT INTO source_index VALUES(?,?,?,?,?,?,?,?)",(str(file.relative_to(source_root)),"alice",name,"new",st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev))
             index.commit();source=Source(source_root,idx,"fixture.example",{"alice"});journal=sqlite3.connect(p/"source-receipts.sqlite");schema(journal)
             ids=[x[0] for x in index.execute("SELECT rowid FROM source_index ORDER BY rowid")]
+            planned,*_=plan(index,journal,"alice",0)
+            check(planned==ids,"bounded planning mismatch")
             started=time.monotonic();n,sz=send_new(journal,source,ids,c,{"alice":folder},{},b"f"*32)
             check((n,sz)==(12,12*len(data)),"sender totals")
             check(journal.execute("SELECT count(*) FROM receipts WHERE state='verified'").fetchone()[0]==12,"sender receipt count")

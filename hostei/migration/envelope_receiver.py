@@ -84,21 +84,41 @@ def receive(stream,length,client,db):
         try:
             for _ in range(min(imap.fixture_workers(client.cfg),len(new))):sessions.append(imap.connect(client,client.cfg))
             with ThreadPoolExecutor(max_workers=len(sessions)) as pool:
-                group_size=64 if imap.fixture_workers(client.cfg)==8 else 16
+                group_size=64 if imap.fixture_workers(client.cfg)==8 or imap.fixture_multiappend() else 16
                 for start in range(0,len(new),group_size):
                     group=new[start:start+group_size];before=imap.state(client)
                     with db:
                         for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
-                    for offset in range(0,len(group),len(sessions)):
-                        window=group[offset:offset+len(sessions)]
+                    if imap.fixture_multiappend():
+                        from collections import defaultdict
+                        buckets=defaultdict(list)
+                        for j in group:buckets[rec[j]["mailboxId"]].append(j)
+                        tasks=[]
+                        for js in buckets.values():
+                            sub=[];size=0
+                            for j in js:
+                                if sub and (len(sub)>=8 or size+len(payload[j])>8*1024*1024):
+                                    tasks.append(sub);sub=[];size=0
+                                sub.append(j);size+=len(payload[j])
+                            if sub:tasks.append(sub)
+                    else:tasks=[[j] for j in group]
+                    def run_task(session,js):
+                        path=boxes[rec[js[0]]["mailboxId"]]
+                        if len(js)==1:return [imap.append(session,path,rec[js[0]],payload[js[0]])]
+                        return imap.multiappend(session,path,[rec[j] for j in js],[payload[j] for j in js])
+                    for offset in range(0,len(tasks),len(sessions)):
+                        window=tasks[offset:offset+len(sessions)]
                         require(time.time()<client.cfg["expires"])
-                        futures={pool.submit(imap.append,sessions[n],boxes[rec[j]["mailboxId"]],rec[j],payload[j]):j for n,j in enumerate(window)}
+                        futures={pool.submit(run_task,sessions[n],js):js for n,js in enumerate(window)}
                         failure=None
                         for f in as_completed(futures):
-                            j=futures[f]
-                            try:uidv,uid=f.result()
+                            js=futures[f]
+                            try:
+                                receipts=f.result();require(len(receipts)==len(js))
                             except BaseException as e:failure=e;continue
-                            with db:db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,rec[j]["ref"]))
+                            with db:
+                                for j,(uidv,uid) in zip(js,receipts):
+                                    db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,rec[j]["ref"]))
                         # Never append a further window if any acknowledgement ambiguous.
                         if failure is not None:raise failure
                     mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))

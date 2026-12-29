@@ -78,7 +78,7 @@ def main():
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("uid_inventory_lab.py").resolve())+":/uid_inventory_lab.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
@@ -190,6 +190,49 @@ def main():
             if os.getenv("HOSTEI_FIXTURE_TOTAL"):
                 from throughput_fixture import benchmark
                 benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
+            # Real engine inventory -> independent legacy journal reconciliation.
+            legacy_folder=alice.mailbox("Legacy reconciliation fixture")
+            messages=[(9000+j,b"Subject: old delivery\\r\\n\\r\\nfixture-"+str(j//2).encode()) for j in range(8)]
+            status,body=envelope(messages,box=legacy_folder)
+            check(status==200 and len(json.loads(body)["verified"])==8,"legacy fixture APPEND")
+            mids=c.call("Email/query",{"filter":{"inMailbox":legacy_folder},"limit":100})["ids"]
+            check(len(mids)==8 and len(set(mids))==8,"legacy JMAP inventory")
+            # Build old synthetic receipt ledger from exact source wire data;
+            # old IDs are retrieved from actual engine by matching wire hashes.
+            from collections import defaultdict
+            groups=defaultdict(list)
+            for mid in mids:groups[c.digest(mid)].append(mid)
+            old=sqlite3.connect(p/"legacy-original.sqlite");schema(old)
+            for j,raw in messages:
+                sha=hashlib.sha256(raw).hexdigest();mid=groups[sha].pop()
+                old.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",("fixture","fixture",str(j),mid,len(raw),1700000000000000000,sha,json.dumps({"$seen":True}),"verified"))
+            old.commit();check(all(not z for z in groups.values()),"legacy exact multiplicity")
+            code="""import sys,json
+sys.path.insert(0,'/')
+from envelope_receiver import LocalJmap
+from local_imap_append import connect,mailbox_paths
+from uid_inventory_lab import folder
+cfg=json.load(open('/run/migration/config.json'))
+args=json.loads(sys.stdin.read());client=LocalJmap(cfg,'Bearer '+args['secret'])
+i=connect(client,cfg)
+try:
+    path=mailbox_paths(client.call('Mailbox/get',{})['list'])[args['box']]
+    rows=list(folder(i,client.aid,args['box'],path))
+    print(json.dumps(rows))
+finally:i.logout()
+"""
+            inv=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",code],input=json.dumps({"secret":secret,"box":legacy_folder}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if inv.returncode:print("SYNTHETIC_UID_INVENTORY_FAILURE",inv.stderr.decode(errors="replace")[-1000:],flush=True)
+            check(inv.returncode==0,"UID inventory failed")
+            inventory=json.loads(inv.stdout)
+            from reconcile_legacy_uid import reconcile
+            stage=sqlite3.connect(p/"legacy-staged.sqlite");old.backup(stage)
+            check(reconcile(stage,"fixture",alice.aid,{"fixture":legacy_folder},inventory)==8,"actual target inventory reconciliation")
+            check(old.execute("SELECT count(*) FROM receipts WHERE destination_id NOT LIKE 'imap_%'").fetchone()[0]==8,"original journal changed")
+            check(stage.execute("SELECT count(*) FROM legacy_receipt_audit").fetchone()[0]==8,"audit missing")
+            check({x[0] for x in stage.execute("SELECT receipt_id FROM uid_receipts_v2")}=={x["destinationId"] for x in json.loads(body)["verified"]},"typed receipt mapping mismatch")
+            print("PASS actual scoped read-only exact target UID inventory -> separate legacy journal -> v2 receipts; original untouched")
+            stage.close();old.close()
             # New UID readback permissions are explicit. Exercise actual IMAP
             # protocol negative cases inside synthetic isolated peer, not public.
             probe_uid="""import json,sys

@@ -14,8 +14,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: 18147046550
-          run-id: 52526962316
+          artifact-ids: 18146922082
+          run-id: 52527689262
           repository: alexdeovidal/hostei-mail
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/hmail-admin-download
@@ -28,13 +28,13 @@ jobs:
           cd "$RUNNER_TEMP"
           mkdir admin-scan
           zip=$(find hmail-admin-download -type f -name '*.zip' -print -quit)
-          printf '%s  %s\n' 6a4255cf2b1b45b2d15bb04ab14e6538d2af18406cfdd1885e838dacf847c662 "$zip" | sha256sum -c -
+          printf '%s  %s\n' ca7aa4959e048c05d4833445946f0f73c7ec93c95f3136985edf5deea223ae24 "$zip" | sha256sum -c -
           unzip -q "$zip" -d admin-scan
           cd admin-scan
           sha256sum -c SHA256SUMS
           gzip -dc image.tar.gz > image.tar
           docker load -i image.tar
-          test "$(docker image inspect hmail-admin-canary:fixture --format '{{.Id}}')" = sha256:1e60de0ec24bf4956c1686ac3e704ed03e79058598522e0857c9e52015c5ca93
+          test "$(docker image inspect hmail-admin-canary:fixture --format '{{.Id}}')" = sha256:82b097282648a7845289143359f5973b93aeba990e6282b5bbcfa4eb021cb158
           download_tool() {
             local name="$1" ver="$2" asset
             asset="$name"_"$ver"_linux_amd64.tar.gz

@@ -91,17 +91,17 @@ def main():
             check(all(e["mailboxIds"]=={folder:True} and e["keywords"].get("$seen") and e["keywords"].get("customer") and e["receivedAt"]=="2023-11-14T22:13:20Z" for e in result["list"]),"JMAP metadata")
             for mid,receipt in ((mid1,one),(mid2,two)):token.verify(mid,folder,len(data),receipt[2],1700000000,json.dumps(["\\Seen","customer"]))
             print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and state-based JMAP IDs")
-            # 60 MiB exceeds JMAP temporary per-account upload quota but is below common message size limit.
-            n=60*1024*1024;big,mid=append_and_map(Literal(n),"(\\Seen)")
-            digest(i,f,big[0],big[1],n,big[2],[b"\\Seen"])
-            check(token.call("Email/get",{"ids":[mid],"properties":["id"]})["list"][0]["id"]==mid,"large JMAP ID")
-            token.verify(mid,folder,n,big[2],1700000000,json.dumps(["\\Seen"]))
-            print("PASS 60 MiB direct IMAP APPEND without JMAP temporary blob quota, streamed readback")
-            # Deliberate larger fixture; separate size ceiling may reject safely. Do not change global.
-            n=100*1024*1024-1;large,large_mid=append_and_map(Literal(n),"(\\Seen)")
-            digest(i,f,large[0],large[1],n,large[2],[b"\\Seen"])
-            token.verify(large_mid,folder,n,large[2],1700000000,json.dumps(["\\Seen"]))
-            print("PASS almost 100 MiB direct IMAP APPEND")
+            # Cumulative bytes exceed JMAP temporary upload quota. The regular
+            # IMAP request cap remains 50 MiB: use bounded individual literals.
+            total=0
+            for n in (20*1024*1024,20*1024*1024,20*1024*1024,49*1024*1024):
+                big,mid=append_and_map(Literal(n),"(\\Seen)")
+                digest(i,f,big[0],big[1],n,big[2],[b"\\Seen"])
+                token.verify(mid,folder,n,big[2],1700000000,json.dumps(["\\Seen"]))
+                total+=n
+            check(total>50_000_000,"cumulative fixture too small")
+            print("PASS cumulative 109 MiB in bounded IMAP literals with normal quota and exact readback")
+            # Oversize is a separate explicit gate. Never attempt over-limit source files.
             other=method(token,"Email/query",{"accountId":bob.aid});check(other[0]=="error","cross-account allowed")
             for name,args in (("x:Account/query",{}),("EmailSubmission/set",{"accountId":alice.aid,"create":{"x":{"emailId":mids[0]}}}),("Email/set",{"accountId":alice.aid,"destroy":[mids[0]]})):
                 q=method(token,name,args);check(q[0]=="error" or bool(q[1].get("notCreated")) or bool(q[1].get("notDestroyed")),"privileged method allowed")

@@ -23,7 +23,7 @@ class DirectoryFixture:
         need(type(signature) is str and hmac.compare_digest(self.sign(proof),signature),"route_signature")
         need(all(isinstance(proof[k],str) and OID.fullmatch(proof[k]) for k in ("tenant","installation")),"route_identity")
         u=urlsplit(proof["url"])
-        need(u.scheme=="https" and u.hostname in self.hosts and u.path=="/admin" and u.port in (None,443)
+        need(u.scheme=="https" and u.hostname in self.hosts and u.path in ("/admin","/admin/") and u.port in (None,443)
              and not u.username and not u.password and not u.query and not u.fragment,"route_not_allowlisted")
         expected={"canonical_trusted_host","native_admin_available","private_gateway_mfa",
                   "origin_not_public_admin","admin_api_restricted","customer_protocols_unchanged","owner_authorized"}

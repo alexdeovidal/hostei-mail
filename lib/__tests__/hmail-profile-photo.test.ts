@@ -6,7 +6,7 @@ function fake(accountId = 'own', privateMetadata = true) {
   return {
     getAccountId: vi.fn(() => accountId),
     advertisesPrivateBulwarkMetadata: vi.fn(() => privateMetadata),
-    getBulwarkMetadata: vi.fn(async () => ({ [PROFILE_PHOTO_KEY]: photo })),
+    getBulwarkMetadata: vi.fn(async () => ({ [PROFILE_PHOTO_KEY]: { jpeg: photo } })),
     setBulwarkMetadata: vi.fn(async () => {}),
   } satisfies ProfilePhotoClient;
 }
@@ -29,7 +29,7 @@ describe('Hmail self profile photo privacy and bounds', () => {
     expect(await readProfilePhoto(c, 'own')).toBe(photo);
     expect(c.getBulwarkMetadata).toHaveBeenCalledWith('own', { private: true });
     await writeProfilePhoto(c, 'own', photo);
-    expect(c.setBulwarkMetadata).toHaveBeenCalledWith('own', PROFILE_PHOTO_KEY, photo, { private: true });
+    expect(c.setBulwarkMetadata).toHaveBeenCalledWith('own', PROFILE_PHOTO_KEY, { jpeg: photo }, { private: true });
     await writeProfilePhoto(c, 'own', null);
     expect(c.setBulwarkMetadata).toHaveBeenLastCalledWith('own', PROFILE_PHOTO_KEY, null, { private: true });
   });

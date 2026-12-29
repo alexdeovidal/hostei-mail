@@ -45,6 +45,11 @@ class Binding:
 
 def validate_payload(kind,p):
     if kind=="stalwart":
+        if isinstance(p,dict) and p.get("source")=="STALWART_QUERY_ONLY":
+            exact(p,("account_objects","domain_count","account_usage_bytes","quota_bytes","queue_depth","abuse_counters","source"))
+            need(n(p["account_objects"],10**6) and p["domain_count"]==1,"query_count")
+            need(all(p[k] is None for k in ("account_usage_bytes","quota_bytes","queue_depth","abuse_counters")),"unproved_metric_must_be_unknown")
+            return p
         exact(p,("accounts","domains","quota_bytes","used_bytes","queue_depth","submitted_5m","rejected_5m",
                 "spam_detected_5m","auth_failures_5m","spf","dkim","dmarc","feature_source"))
         for k in ("accounts","domains","quota_bytes","used_bytes","queue_depth","submitted_5m","rejected_5m","spam_detected_5m","auth_failures_5m"):

@@ -31,7 +31,7 @@ def parse(stream,length,allowed_account):
     require(4<length<=4+MAX_MANIFEST+MAX_TOTAL)
     mlen=struct.unpack(">I",exact(stream,4))[0];require(0<mlen<=MAX_MANIFEST)
     m=json.loads(exact(stream,mlen),object_pairs_hook=unique)
-    require(set(m)=={"version","accountId","records"} and m["version"]==1 and m["accountId"]==allowed_account)
+    require(set(m)=={"version","accountId","records"} and m["version"]==(2 if imap.fixture_uidreadback() else 1) and m["accountId"]==allowed_account)
     rec=m["records"];require(type(rec)==list and 1<=len(rec)<=MAX_ITEMS)
     refs=set();total=0
     for e in rec:
@@ -163,7 +163,16 @@ def receive(stream,length,client,db):
                 try:i.logout()
                 except Exception:pass
     require(len(results)==len(rec) and len(set(results.values()))==len(rec))
-    return [{"ref":e["ref"],"destinationId":results[i],"sha256":e["sha256"],"size":e["size"]} for i,e in enumerate(rec)]
+    out=[]
+    for i,e in enumerate(rec):
+        row={"ref":e["ref"],"destinationId":results[i],"sha256":e["sha256"],"size":e["size"]}
+        if imap.fixture_uidreadback():
+            uidv,uid=db.execute("SELECT uidvalidity,uid FROM imap_receipt WHERE account=? AND ref=?",(client.aid,e["ref"])).fetchone()
+            require(all(x and x.isdigit() and 0<int(x)<=4294967295 for x in (uidv,uid)))
+            require(row["destinationId"]==imap.stable_receipt(client.aid,e["mailboxId"],uidv,uid))
+            row.update({"receiptType":"imap-uid-v2","mailboxId":e["mailboxId"],"uidvalidity":uidv,"uid":uid})
+        out.append(row)
+    return out
 
 class LocalJmap:
     """Backend peer is set by trusted gateway config. No admin/master credentials."""

@@ -1,4 +1,4 @@
-"""Hmail Admin owner-only read-only canary. No mailbox/API credentials or writes.
+"""HBox AI Admin owner-only read-only canary. No mailbox/API credentials or writes.
 Cloudflare Access performs MFA; this service independently validates Access JWT.
 No mock login, cookies, role supplied by browser, or native admin redirect."""
 import datetime as dt
@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 import jwt
 from jwt import PyJWKClient
+from hboxai_admin_brand import logo_dark, favicon_link
 
 class Denied(Exception): pass
-HOST="admin.hmail.hostei.com.br"
+HOST="admin.hboxai.com"
 ID=re.compile(r"[0-9a-f]{32}")
 UUID=re.compile(r"[0-9a-fA-F-]{36}")
 class Auth:
@@ -60,7 +61,7 @@ def page(p):
  def show(v):return "Não verificado" if v is None or v=="UNKNOWN" else html.escape(str(v))
  labels={"observed":"Última atualização (UTC)","accounts":"Contas (objetos)","storage_bytes":"Armazenamento (bytes)","backup":"Backup","restore":"Restauração"}
  cards="".join("<article><h2>"+label+"</h2><p>"+show(p[k])+"</p></article>" for k,label in labels.items())
- return ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Hmail Admin</title><style>body{font:16px system-ui;margin:0;background:#f4f6fa;color:#10223d}header{background:#10223d;color:white;padding:20px 6vw}main{padding:5vw}section{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}article{background:white;padding:19px;border-radius:14px}h2{font-size:14px;color:#53627a}p{overflow-wrap:anywhere}a{color:#1467bd}</style><header><strong>Hmail Admin</strong> · Acesso protegido</header><main><h1>Visão geral</h1><p>Canário somente leitura · uma instalação própria · sem acesso ao conteúdo das caixas</p><section>"+cards+"</section><h2>Administração nativa Stalwart</h2><p>Rota privada ainda não validada. Nenhuma alteração disponível neste canário.</p><a href='/cdn-cgi/access/logout'>Sair</a></main></html>").encode()
+ return ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>HBox AI Admin</title>"+favicon_link()+"<style>body{font:16px system-ui;margin:0;background:#f4f6fa;color:#081734}header{background:#081734;color:white;padding:20px 6vw;display:flex;gap:12px;align-items:center;flex-wrap:wrap}header svg{width:164px;height:auto;max-width:42vw}header small{display:block;color:#e7f6ff}main{padding:5vw}section{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}article{background:white;padding:19px;border-radius:14px}h2{font-size:14px;color:#53627a}p{overflow-wrap:anywhere}a{color:#0D4CE6}</style><header>"+logo_dark()+"<div><strong>Admin · Acesso protegido</strong><small>A caixa de entrada inteligente.</small></div></header><main><h1>Visão geral</h1><p>Canário somente leitura · uma instalação própria · sem acesso ao conteúdo das caixas</p><section>"+cards+"</section><h2>Administração nativa Stalwart</h2><p>Rota privada ainda não validada. Nenhuma alteração disponível neste canário.</p><a href='/cdn-cgi/access/logout'>Sair</a></main></html>").encode()
 
 class App:
  def __init__(self,auth,tenant,projection):self.auth=auth;self.tenant=tenant;self.projection=projection
@@ -72,8 +73,15 @@ class App:
    if environ.get("PATH_INFO")!="/" or environ.get("QUERY_STRING"):status="404 Not Found";body=b"Not found"
    else:status="200 OK";body=page(report(self.projection,self.tenant));ctype="text/html; charset=utf-8"
   except Denied:pass
-  start_response(status,[("Content-Type",ctype),("Content-Length",str(len(body))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")])
+  start_response(status,[("Content-Type",ctype),("Content-Length",str(len(body))),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")])
   return [b"" if environ.get("REQUEST_METHOD")=="HEAD" else body]
 
+def distinct_audience(audience,legacy_audience):
+ # Configuration requires the prior app's AUD for a fail-closed separation check.
+ if not re.fullmatch(r"[0-9a-f]{64}",legacy_audience) or not re.fullmatch(r"[0-9a-f]{64}",audience) or legacy_audience==audience:
+  raise ValueError("new Access application must have a distinct audience")
+ return audience
+
 def factory():
- return App(Auth(os.environ["HMAIL_ACCESS_TEAM"],os.environ["HMAIL_ACCESS_AUD"],os.environ["HMAIL_OWNER_EMAIL"],os.environ["HMAIL_OWNER_SUB"]),os.environ["HMAIL_TENANT"],Path("/projection/report.json"))
+ audience=distinct_audience(os.environ["HBOXAI_ACCESS_AUD"],os.environ["HBOXAI_LEGACY_ACCESS_AUD"])
+ return App(Auth(os.environ["HBOXAI_ACCESS_TEAM"],audience,os.environ["HBOXAI_OWNER_EMAIL"],os.environ["HBOXAI_OWNER_SUB"]),os.environ["HBOXAI_TENANT"],Path("/projection/report.json"))

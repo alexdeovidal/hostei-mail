@@ -93,9 +93,9 @@ def main():
             print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and state-based JMAP IDs")
             # Preserve an already-marked-deleted source message as data, without
             # sending STORE/EXPUNGE or actually removing it.
-            gone=b"Subject: deleted-flag fixture\\r\\n\\r\\nkeep body"
-            rec,deleted_id=append_and_map(Literal(len(gone),gone),"(\\\\Deleted)")
-            digest(i,f,rec[0],rec[1],len(gone),rec[2],[b"\\\\Deleted"])
+            gone=b"Subject: deleted-flag fixture\r\n\r\nkeep body"
+            rec,deleted_id=append_and_map(Literal(len(gone),gone),"(\\Deleted)")
+            digest(i,f,rec[0],rec[1],len(gone),rec[2],[b"\\Deleted"])
             meta=token.get(deleted_id);print("SYNTHETIC_DELETED_KEYWORDS",sorted(meta["keywords"]))
             check(meta["keywords"].get("$deleted") is True,"deleted flag is not represented as JMAP keyword")
             print("PASS non-expunged deleted flag and original body retained")

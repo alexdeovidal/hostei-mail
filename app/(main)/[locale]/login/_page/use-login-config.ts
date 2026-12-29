@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { usePolicyStore } from "@/stores/policy-store";
 import { loginHintFrom } from "@/lib/auth/login-hint";
 import type { LoginShell } from "./use-login-shell";
+import { HBOX_AI_BRANDING } from "@/lib/hboxai-brand";
 import type { LoginTarget } from "./use-login-target";
 
 /** The auth store, the theme, the admin's settings and the servers this page offers. */
@@ -35,10 +36,16 @@ export function useLoginConfig(page: LoginShell & LoginTarget) {
 
   // Login logo sizing: when a max height/width is configured, drop the fixed
   // 64×64 box so the logo (e.g. a wide wordmark) can render at its true size.
-  const hasLogoSize = Boolean(loginLogoMaxHeight || loginLogoMaxWidth);
-  const loginLogoStyle = hasLogoSize
-    ? { maxHeight: loginLogoMaxHeight || undefined, maxWidth: loginLogoMaxWidth || undefined }
-    : undefined;
+  const hasLogoSize = HBOX_AI_BRANDING || Boolean(loginLogoMaxHeight || loginLogoMaxWidth);
+  // The supplied wordmark intentionally has a viewBox but no width/height.
+  // An inline-flex shrink-to-fit container collapses such an auto-sized SVG
+  // to zero when only maxWidth/Height are specified. Preserve its exact bytes
+  // and reserve the same responsive 1936:476 aspect ratio instead.
+  const loginLogoStyle = HBOX_AI_BRANDING
+    ? { width: "244px", height: "60px", maxWidth: "100%", maxHeight: "60px" }
+    : hasLogoSize
+      ? { maxHeight: loginLogoMaxHeight || undefined, maxWidth: loginLogoMaxWidth || undefined }
+      : undefined;
 
   // The address typed on the desktop app's first screen (or named by a link): the form
   // starts with it, looks its server up at once and puts the caret in the next field.

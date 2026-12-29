@@ -75,7 +75,7 @@ def main():
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true",image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
@@ -152,6 +152,7 @@ def main():
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
     finally:
+        subprocess.run(["docker","logs","hostei-fixture-gateway"])
         subprocess.run(["docker","rm","-f","hostei-fixture-gateway"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(["docker","network","disconnect",NETWORK,"hostei-migration-dest"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         subprocess.run(["docker","network","rm",NETWORK],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

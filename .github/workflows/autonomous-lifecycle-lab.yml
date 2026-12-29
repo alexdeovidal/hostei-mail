@@ -16,6 +16,8 @@ on:
       - 'hostei/migration/test_autonomous_source_candidate.py'
       - 'hostei/migration/autonomous_rollback_candidate.py'
       - 'hostei/migration/test_autonomous_rollback_candidate.py'
+      - 'hostei/migration/autonomous_monitor_candidate.py'
+      - 'hostei/migration/test_autonomous_monitor_candidate.py'
       - '.github/workflows/autonomous-lifecycle-lab.yml'
 permissions:
   contents: read
@@ -29,9 +31,9 @@ jobs:
           persist-credentials: false
       - name: Verify lifecycle contract without network or credentials
         run: |
-          python3 -m compileall -q hostei/migration/autonomous_lifecycle_lab.py hostei/migration/test_autonomous_lifecycle_lab.py hostei/migration/autonomous_manifest_lab.py hostei/migration/test_autonomous_manifest_lab.py hostei/migration/autonomous_b2_monitor_lab.py hostei/migration/test_autonomous_b2_monitor_lab.py hostei/migration/autonomous_composed_lab.py hostei/migration/test_autonomous_composed_lab.py hostei/migration/autonomous_source_candidate.py hostei/migration/test_autonomous_source_candidate.py hostei/migration/autonomous_rollback_candidate.py hostei/migration/test_autonomous_rollback_candidate.py
+          python3 -m compileall -q hostei/migration/autonomous_lifecycle_lab.py hostei/migration/test_autonomous_lifecycle_lab.py hostei/migration/autonomous_manifest_lab.py hostei/migration/test_autonomous_manifest_lab.py hostei/migration/autonomous_b2_monitor_lab.py hostei/migration/test_autonomous_b2_monitor_lab.py hostei/migration/autonomous_composed_lab.py hostei/migration/test_autonomous_composed_lab.py hostei/migration/autonomous_source_candidate.py hostei/migration/test_autonomous_source_candidate.py hostei/migration/autonomous_rollback_candidate.py hostei/migration/test_autonomous_rollback_candidate.py hostei/migration/autonomous_monitor_candidate.py hostei/migration/test_autonomous_monitor_candidate.py
           cd hostei/migration
-          python3 -m unittest -v test_autonomous_lifecycle_lab test_autonomous_manifest_lab test_autonomous_b2_monitor_lab test_autonomous_composed_lab test_autonomous_source_candidate test_autonomous_rollback_candidate
+          python3 -m unittest -v test_autonomous_lifecycle_lab test_autonomous_manifest_lab test_autonomous_b2_monitor_lab test_autonomous_composed_lab test_autonomous_source_candidate test_autonomous_rollback_candidate test_autonomous_monitor_candidate
       - name: Prove detached worker and independent expiry callback (synthetic only)
         run: |
           set -euo pipefail

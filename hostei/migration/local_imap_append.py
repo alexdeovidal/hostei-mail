@@ -46,11 +46,14 @@ class BoundedLiteral:
         while self.n<len(self.data):
             b=memoryview(self.data)[self.n:self.n+1024*1024];self.n+=len(b);yield b
 class PinnedImap(imaplib.IMAP4_SSL):
-    def __init__(self,host,peer,port,context):
-        self.peer=peer;super().__init__(host,port,ssl_context=context,timeout=90)
+    def __init__(self,host,peer,port,context,leaf_sha256):
+        self.peer=peer;self.leaf_sha256=leaf_sha256;super().__init__(host,port,ssl_context=context,timeout=90)
     def _create_socket(self,timeout):
         sock=socket.create_connection((self.peer,self.port),timeout)
-        try:return self.ssl_context.wrap_socket(sock,server_hostname=self.host)
+        try:
+            tls=self.ssl_context.wrap_socket(sock,server_hostname=self.host)
+            require(hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()==self.leaf_sha256)
+            return tls
         except BaseException:sock.close();raise
     def send(self,data):
         if isinstance(data,BoundedLiteral):
@@ -62,7 +65,8 @@ def connect(client,cfg):
     ctx=ssl.create_default_context(cafile="/run/migration/imap-ca.pem")
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     require(ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED)
-    i=PinnedImap(cfg["imap_host"],cfg["backend_ip"],cfg["imap_port"],ctx)
+    require(re.fullmatch(r"[a-f0-9]{64}",cfg["imap_leaf_sha256"]))
+    i=PinnedImap(cfg["imap_host"],cfg["backend_ip"],cfg["imap_port"],ctx,cfg["imap_leaf_sha256"])
     try:
         require("AUTH=XOAUTH2" in i.capabilities)
         require(i.authenticate("XOAUTH2",lambda _:("user="+name+"\x01auth=Bearer "+auth[7:]+"\x01\x01").encode())[0]=="OK")

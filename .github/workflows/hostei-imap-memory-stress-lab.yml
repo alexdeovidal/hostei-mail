@@ -59,10 +59,11 @@ jobs:
           bash integration/stalwart/prepare-stalwart-cli.sh
           cli=integration/stalwart/stalwart-cli
           docker network create hostei-migration-net
-          openssl rand -out "$RUNNER_TEMP/stress-blob.key" 32
-          sudo chown 2000:2000 "$RUNNER_TEMP/stress-blob.key"
-          sudo chmod 400 "$RUNNER_TEMP/stress-blob.key"
-          docker run -d --name hostei-migration-dest --network hostei-migration-net --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --sysctl net.ipv4.ip_unprivileged_port_start=0 -p 127.0.0.1:18080:8080 -p 127.0.0.1:22025:587 -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret -v "$RUNNER_TEMP/stress-blob.key:/run/stress-blob.key:ro" hostei-stalwart:hardened-candidate
+          mkdir "$RUNNER_TEMP/stress-keys"
+          openssl rand -base64 -out "$RUNNER_TEMP/stress-keys/blob.key" 32
+          sudo chown 2000:2000 "$RUNNER_TEMP/stress-keys/blob.key"
+          sudo chmod 400 "$RUNNER_TEMP/stress-keys/blob.key"
+          docker run -d --name hostei-migration-dest --network hostei-migration-net --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --sysctl net.ipv4.ip_unprivileged_port_start=0 -p 127.0.0.1:18080:8080 -p 127.0.0.1:22025:587 -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret -v "$RUNNER_TEMP/stress-keys:/keys:ro" hostei-stalwart:hardened-candidate
           wait_http() {
             for i in $(seq 1 90); do
               if curl -fsS -u admin:bootstrap-secret "$STALWART_URL/jmap/session" >/dev/null; then return 0; fi
@@ -117,7 +118,7 @@ jobs:
           PY
           cli=integration/stalwart/stalwart-cli
           "$cli" apply --file "$RUNNER_TEMP/stress-s3.ndjson" --quiet
-          "$cli" create SymmetricKey --field description=hostei-ci-stress-key --field 'key={"@type":"File","filePath":"/run/stress-blob.key"}' --field cipher=aes256Gcm >/dev/null
+          "$cli" create SymmetricKey --field description=hostei-ci-stress-key --field 'key={"@type":"File","filePath":"/keys/blob.key"}' --field cipher=aes256Gcm >/dev/null
           key_id=$("$cli" query SymmetricKey --json | python3 -c 'import sys,json; x=[json.loads(l) for l in sys.stdin if l.strip()]; y=[q["id"] for q in x if q.get("description")=="hostei-ci-stress-key"]; assert len(y)==1; print(y[0])')
           "$cli" update Email --field "blobEncryptionKey=$key_id" >/dev/null
           "$cli" update FileStorage --field "blobEncryptionKey=$key_id" >/dev/null
@@ -156,6 +157,6 @@ jobs:
         if: always()
         run: |
           docker rm -fv hostei-migration-source hostei-migration-dest hostei-stress-delay hostei-stress-moto 2>/dev/null || true
-          sudo rm -f "$RUNNER_TEMP/stress-blob.key"
+          sudo rm -f "$RUNNER_TEMP/stress-keys/blob.key"
           docker network rm hostei-migration-net 2>/dev/null || true
           rm -f "$RUNNER_TEMP/hostei-dovecot-users" "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" "$RUNNER_TEMP/fixture-tls.crt" "$RUNNER_TEMP/fixture-tls.key"

@@ -198,6 +198,54 @@ def main():
             if os.getenv("HOSTEI_FIXTURE_TOTAL"):
                 from throughput_fixture import benchmark
                 benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
+            # Synthetic-only fault injection: a real APPEND commits, but the
+            # operator deliberately drops its UID acknowledgement before it
+            # reaches the receipt ledger. Replay MUST NOT issue second APPEND.
+            fault=alice.mailbox("Synthetic commit before durable ACK")
+            fault_ref=hashlib.sha256(b"fixture-900001").hexdigest()
+            fault_meta={"ref":fault_ref,"sha256":hashlib.sha256(data).hexdigest(),"size":len(data),"mailboxId":fault,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
+            inject="""import json,sqlite3,sys,hashlib
+sys.path.insert(0,'/')
+from envelope_receiver import LocalJmap,canonical,schema
+from local_imap_append import configure_profile,connect,mailbox_paths,append
+request=json.load(sys.stdin);cfg=json.load(open('/run/migration/config.json'))
+configure_profile(cfg);client=LocalJmap(cfg,'Bearer '+request['token']);e=request['meta']
+assert client.aid==request['account'] and e['size']<=2*1024*1024
+data=b'Subject: fixture\\r\\n\\r\\n'+b'x'*(1024*1024)
+assert len(data)==e['size'] and hashlib.sha256(data).hexdigest()==e['sha256']
+db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');schema(db)
+with db:
+ db.execute('INSERT INTO envelope VALUES(?,?,?,NULL,?)',(client.aid,e['ref'],canonical(e),'pending'))
+ db.execute('INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)',(client.aid,e['ref'],'fixture-uid'))
+i=connect(client,cfg)
+try:
+ paths=mailbox_paths(client.call('Mailbox/get',{})['list'])
+ uv,u=append(i,paths[e['mailboxId']],e,data)
+ assert uv and u
+ # Deliberate loss of ACK persistence; no state change, no retry.
+ print('SYNTHETIC_COMMIT_ACK_DISCARDED')
+finally:i.logout();db.close()
+"""
+            injected=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",inject],input=json.dumps({"token":secret,"account":alice.aid,"meta":fault_meta}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            check(injected.returncode==0 and b"SYNTHETIC_COMMIT_ACK_DISCARDED" in injected.stdout,"fault commit fixture failed")
+            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"fault commit missing")
+            check(envelope([(900001,data)],box=fault)[0]==403,"commit-before-ACK replay admitted")
+            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"commit-before-ACK replay duplicated")
+            print("PASS actual synthetic APPEND committed with deliberately unpersisted ACK, replay rejected and count unchanged",flush=True)
+            status,body=envelope([(900002,data)],box=fault)
+            check(status==200,"stale UID fixture import")
+            stale=json.loads(body)["verified"][0];fake="2" if stale["uidvalidity"]=="1" else "1"
+            fake_dest="imap_"+hashlib.sha256(json.dumps([alice.aid,fault,fake,stale["uid"]],separators=(",",":")).encode()).hexdigest()
+            tamper="""import sqlite3,json,sys
+db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');a,ref,uv,dest=json.loads(sys.argv[1])
+with db:
+ assert db.execute('UPDATE imap_receipt SET uidvalidity=? WHERE account=? AND ref=?',(uv,a,ref)).rowcount==1
+ assert db.execute('UPDATE envelope SET destination=? WHERE account=? AND ref=? AND state=?',(dest,a,ref,'verified')).rowcount==1
+"""
+            docker("exec","hostei-fixture-gateway","python","-c",tamper,json.dumps([alice.aid,stale["ref"],fake,fake_dest]))
+            check(envelope([(900002,data)],box=fault)[0]==403,"stale UIDVALIDITY replay admitted")
+            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"stale UIDVALIDITY replay duplicated")
+            print("PASS stale UIDVALIDITY despite internally consistent receipt ID rejected before any duplicate APPEND",flush=True)
             # New UID readback permissions are explicit. Exercise actual IMAP
             # protocol negative cases inside synthetic isolated peer, not public.
             probe_uid="""import json,sys

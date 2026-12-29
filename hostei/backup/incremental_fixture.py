@@ -143,38 +143,49 @@ class Archive:
             snap=inventory_digest(self.source,self.db)
         result={"new":0,"reused":0,"objects":snap[1],"bytes":snap[2]}
         path=pathlib.Path(workdir)/("manifest-"+uuid.uuid4().hex+".jsonl")
-        h=hashlib.sha256();size=0;last=""
+        h=hashlib.sha256();size=0;last="";segment_index=0
+        prefix="checkpoint/"+self.tenant+"/"+self.crypto+"/"+checkpoint_id
         with path.open("xb") as manifest:
             while True:
                 rows=self.db.execute("SELECT key,version,sha,size FROM pending_source WHERE key>? ORDER BY key LIMIT ?",(last,PAGE)).fetchall()
                 if not rows:break
-                for key,version,sha,n in rows:
-                    i=identity(self.tenant,self.crypto,key,version,sha,n)
-                    # Source exact version is verified again, even on reuse.
-                    require(self.source.inspect(key,version)[:2]==(sha,n),"source proof failed")
-                    known=self.db.execute("SELECT dest_key,dest_version FROM registry WHERE identity=?",(i,)).fetchone()
-                    if known:
-                        dest,v=known
-                        got,m,mode,until=self.recovery.inspect(dest,v)
-                        require((got,m)==(sha,n) and mode=="COMPLIANCE" and until>=checkpoint_time,"expired or corrupt prior proof")
-                        if until<retain:self.retainer.extend(dest,v,retain)
-                        self.proof(dest,v,sha,n,retain)
-                        result["reused"]+=1
-                    else:
-                        dest="archive/"+self.tenant+"/"+self.crypto+"/"+i
-                        with self.source.open(key,version) as stream:v=self.immutable_put(dest,stream,sha,n,retain)
-                        with self.db:self.db.execute("INSERT INTO registry VALUES(?,?,?)",(i,dest,v))
-                        result["new"]+=1
-                    line=canonical({"tenant":self.tenant,"crypto":self.crypto,"sourceKey":key,"sourceVersion":version,"sha256":sha,"size":n,"destKey":dest,"destVersion":v,"retainUntil":retain})+b"\n"
-                    manifest.write(line);h.update(line);size+=len(line)
-                    require(fail_after is None or result["new"]+result["reused"]<fail_after,"simulated partial checkpoint")
+                segment=pathlib.Path(workdir)/("segment-"+uuid.uuid4().hex+".jsonl")
+                segment_hash=hashlib.sha256();segment_size=0
+                with segment.open("xb") as part:
+                    for key,version,sha,n in rows:
+                        i=identity(self.tenant,self.crypto,key,version,sha,n)
+                        # Source exact version is verified again, even on reuse.
+                        require(self.source.inspect(key,version)[:2]==(sha,n),"source proof failed")
+                        known=self.db.execute("SELECT dest_key,dest_version FROM registry WHERE identity=?",(i,)).fetchone()
+                        if known:
+                            dest,v=known
+                            got,m,mode,until=self.recovery.inspect(dest,v)
+                            require((got,m)==(sha,n) and mode=="COMPLIANCE" and until>=checkpoint_time,"expired or corrupt prior proof")
+                            if until<retain:self.retainer.extend(dest,v,retain)
+                            self.proof(dest,v,sha,n,retain)
+                            result["reused"]+=1
+                        else:
+                            dest="archive/"+self.tenant+"/"+self.crypto+"/"+i
+                            with self.source.open(key,version) as stream:v=self.immutable_put(dest,stream,sha,n,retain)
+                            with self.db:self.db.execute("INSERT INTO registry VALUES(?,?,?)",(i,dest,v))
+                            result["new"]+=1
+                        line=canonical({"tenant":self.tenant,"crypto":self.crypto,"sourceKey":key,"sourceVersion":version,"sha256":sha,"size":n,"destKey":dest,"destVersion":v,"retainUntil":retain})+b"\n"
+                        part.write(line);segment_hash.update(line);segment_size+=len(line)
+                        require(fail_after is None or result["new"]+result["reused"]<fail_after,"simulated partial checkpoint")
+                    part.flush();os.fsync(part.fileno())
+                sk=prefix+"/segment-"+str(segment_index)+".jsonl"
+                with segment.open("rb") as f:sv=self.immutable_put(sk,f,segment_hash.hexdigest(),segment_size,retain)
+                index_line=canonical({"key":sk,"version":sv,"sha256":segment_hash.hexdigest(),"size":segment_size,"count":len(rows)})+b"\n"
+                manifest.write(index_line);h.update(index_line);size+=len(index_line)
+                segment.unlink() # local synthetic spool only
+                segment_index+=1
                 last=rows[-1][0]
             manifest.flush();os.fsync(manifest.fileno())
         require(inventory_digest(self.source)==snap,"source inventory changed")
-        # Upload immutable component; complete marker last. Production must segment
-        # large manifests and include native metadata checkpoint/key envelopes.
-        prefix="checkpoint/"+self.tenant+"/"+self.crypto+"/"+checkpoint_id
-        with path.open("rb") as f:mv=self.immutable_put(prefix+"/blob-map.jsonl",f,h.hexdigest(),size,retain)
+        # Upload immutable segment index; complete marker last. Production additionally
+        # needs the native metadata checkpoint and key envelopes.
+        with path.open("rb") as f:mv=self.immutable_put(prefix+"/segment-index.jsonl",f,h.hexdigest(),size,retain)
+        path.unlink() # local synthetic spool only
         require(inventory_digest(self.source)==snap,"source inventory changed before marker")
         marker=canonical({"tenant":self.tenant,"crypto":self.crypto,"id":checkpoint_id,"timestamp":checkpoint_time,
             "inventorySha":snap[0],"objects":snap[1],"bytes":snap[2],"manifest":{"key":prefix+"/blob-map.jsonl","version":mv,"sha256":h.hexdigest(),"size":size},"retention":retain,"state":"FIXTURE_BLOB_MAP_ONLY"})

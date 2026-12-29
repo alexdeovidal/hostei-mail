@@ -30,7 +30,7 @@ def compose(parent,approval,lanes,load_gate,load_sample,storage_stop,cleanup_evi
     caps={"max_messages":n,"max_bytes":approval.max_bytes}
     # V4 durable once-only marker before any factory or send is invoked.
     d=DurableWindow(parent,approval.window,caps)
-    stopped=False
+    stopped=False;closure=None
     def gate():
         nonlocal stopped
         if stopped:return True
@@ -38,12 +38,16 @@ def compose(parent,approval,lanes,load_gate,load_sample,storage_stop,cleanup_evi
         except Exception:stopped=True
         return stopped
     def cleanup(deadline):
+        nonlocal closure
         evidence=cleanup_evidence(deadline)
-        try:return completion(approval,evidence) in ("CLOSED_CHECKPOINT","VALIDATION_ONLY")
+        try:
+            completion(approval,evidence);closure=evidence;return True
         except Exception:return False
     try:
         p={**POLICY,**caps,"work_seconds":int(approval.work_until-now),"drain_seconds":approval.drain_until-approval.work_until,"ttl_seconds":int(approval.expires-now)}
         result=run([lambda lane=lane:ManifestBoundLane(lane["factory"](),lane["rows"]) for lane in lanes],policy=p,clock=mono,cleanup=cleanup,stop_requested=gate,checkpoint=d.checkpoint)
+        if closure is not None and (closure['verified']!=result['verified'] or closure['pending']):
+            result={**result,'status':'RECONCILE_PENDING','errors':result['errors']+1}
         d.final(result,"health_or_storage" if stopped else None)
         return result
     finally:d.close()

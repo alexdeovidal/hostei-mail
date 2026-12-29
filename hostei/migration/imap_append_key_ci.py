@@ -91,6 +91,14 @@ def main():
             check(all(e["mailboxIds"]=={folder:True} and e["keywords"].get("$seen") and e["keywords"].get("customer") and e["receivedAt"]=="2023-11-14T22:13:20Z" for e in result["list"]),"JMAP metadata")
             for mid,receipt in ((mid1,one),(mid2,two)):token.verify(mid,folder,len(data),receipt[2],1700000000,json.dumps(["\\Seen","customer"]))
             print("PASS scoped IMAP TLS bearer, exact LF MIME/flags/date/duplicates and state-based JMAP IDs")
+            # Preserve an already-marked-deleted source message as data, without
+            # sending STORE/EXPUNGE or actually removing it.
+            gone=b"Subject: deleted-flag fixture\\r\\n\\r\\nkeep body"
+            rec,deleted_id=append_and_map(Literal(len(gone),gone),"(\\\\Deleted)")
+            digest(i,f,rec[0],rec[1],len(gone),rec[2],[b"\\\\Deleted"])
+            meta=token.get(deleted_id);print("SYNTHETIC_DELETED_KEYWORDS",sorted(meta["keywords"]))
+            check(meta["keywords"].get("$deleted") is True,"deleted flag is not represented as JMAP keyword")
+            print("PASS non-expunged deleted flag and original body retained")
             # Cumulative bytes exceed JMAP temporary upload quota. The regular
             # IMAP request cap remains 50 MiB: use bounded individual literals.
             total=0

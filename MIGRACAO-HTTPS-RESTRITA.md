@@ -27,3 +27,38 @@
 `scoped_key_ci.py`: criação local de chave por conta pelo admin, IP /32, exclusão de privilégios, import/flags/hash e revogação.
 `indexed_jmap_ci.py`: indexado, dois usuários fictícios, duplicidade de MIME, readback, delta e reexecução sem duplicar.
 `scoped_https_gateway_ci.py`: rede exclusiva e peer distinto, cert TLS efêmero verificado, upload/readback e negativas (rota comum, origem fora, cabeçalho falsificado, conta, admin, envio, delete). Conferir resultado da execução específica; não afirmar um teste completo se o job falhar.
+
+## Limites operacionais e encerramento verificado
+
+O fluxo foi validado primeiro com contas compatíveis e lotes representativos, mantendo
+o servidor antigo como autoritativo. Cada mensagem importada ficou associada a um
+recibo privado (conta, pasta, identidade do arquivo, destino, hash e flags); apenas
+contagens agregadas são comunicadas. O provisionamento em lote transfere apenas
+verificadores canônicos reconhecidos, cifrados em AES-256-GCM com chave RSA-OAEP
+efêmera do destino e importados somente em memória. Instaladores nunca exibem
+verificadores nem carregam senha administrativa para a origem. Contas existentes são
+preservadas; verificadores ausentes, wrappers sem segredo ou algoritmos não
+demonstrados ficam fora do provisionamento. Isso não é uma autorização para reset.
+
+**Atenção à escala:** o serviço JMAP aplica quota de upload temporário por conta.
+A fixture de envelope mostrou HTTP 429 após acumular bytes temporários, com
+Retry-After explícito; não confundir tamanho de upload anunciado com quota acumulada.
+Não desativar a quota nem acrescentar privilégios à conta normal. A aplicação de
+permissões à chave não pode exceder as permissões do seu titular
+([documentação oficial](https://stalw.art/docs/auth/authorization/permissions/)).
+O método de lotes por JMAP permanece limitado; uma alternativa de APPEND IMAP local
+com credencial exclusiva/temporária e canal TLS restrito precisa de aprovação,
+fixture exata, comparação de MIME, datas, flags e multiplicidade e testes negativos
+antes de uso em produção. Mensagens acima do limite verificado ficam explicitamente
+pendentes; não truncar, converter ou ignorar.
+
+Ao terminar lote ou suspender o canal, primeiro revogar cada chave pela administração
+local e verificar o resultado; confirmar ausência do gateway, listener, redes aditivas
+e regras por identificadores exatos e parar o timer após rollback bem-sucedido.
+Eliminar apenas as próprias cápsulas cifradas, certificados/chaves efêmeras e tokens
+de migração, inclusive o material da primeira tentativa de transporte. Conservar
+o diário de recibos, o índice de origem, códigos e resultados agregados. Confirmar
+identidade/estado do motor inalterado, HTTPS normal, serviços de origem e MX sem
+mudança. Não migrar ou apagar nenhum objeto com estado ambíguo; não cutover enquanto
+o delta, verificações de estrutura, demais dados de conta e backup/restauração
+independentes não estiverem completos.

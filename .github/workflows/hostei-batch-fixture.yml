@@ -1,0 +1,17 @@
+name: Hostei domain migration fixture
+on:
+  push:
+    branches: [hostei-migrador-lote]
+    paths:
+      - 'hostei/migration/**'
+      - '.github/workflows/hostei-batch-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Offline synthetic domain adapter
+        run: python3 -m unittest discover -s hostei/migration -p 'test_*.py' -v

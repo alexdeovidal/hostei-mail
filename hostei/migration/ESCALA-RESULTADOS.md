@@ -30,6 +30,37 @@ portanto não atingiu a validação integral; não contar os lotes parciais como
 êxito. Não alterar serviços, limites globais nem credenciais de usuários
 para contornar a proteção.
 
+## Medições posteriores com limitação de comandos e S3 sintético
+
+* 10.240 mensagens / 1.245.655.128 bytes: 101,499 s, 100,887 msg/s no
+  armazenamento local, duas contas × quatro sessões MULTIAPPEND, UID FETCH
+  agrupado e budget rolante, 40 lotes por conta; zero pendentes, verificação
+  de todos os itens e replay exato. [Job 162567400137](https://github.com/alexdeovidal/hostei-mail/actions/runs/52543584335/job/162567400137).
+  Repetição: 102,410 s / 99,99 msg/s. **Os jobs completos ainda falharam**
+  depois dos dados por uma nova prova de permissão IMAP: SELECT negado
+  encerrou o socket, e o teste tentou usar o mesmo socket para EXAMINE.
+  A correção do teste usa nova sessão por comando proibido; não tratar o
+  pipeline como aprovado até conclusão. Nem todos os limites estão resolvidos.
+* [CI 52543672951](https://github.com/alexdeovidal/hostei-mail/actions/runs/52543672951)
+  completou e passou ambos os jobs do motor exato usando Moto S3 isolado,
+  versionado, blob encryption AES-256-GCM e verifyAfterWrite, atraso artificial
+  de 100ms na interface do Moto (netem confirmado). Nenhum B2 real acessado.
+  Este é um benchmark de armazenamento ativo, **não backup independente**.
+
+| Configuração S3 simulado | Mensagens | Bytes MIME | Tempo (s) | msg/s |
+|---|---:|---:|---:|---:|
+| 2 × 4, APPEND e UID readback | 1.024 | 124.859.416 | 167,286 | 6,121 |
+| 2 × 8, APPEND e UID readback | 1.024 | 124.859.416 | 116,144 | 8,817 |
+
+Ganho de aproximadamente 44% no mesmo modelo de latência artificial; o
+S3 remoto é o gargalo de maior relevância. Ambos os jobs confirmaram 499
+objetos latest, 61.643.906 bytes opacos, 974 e 1.030 versões respectivamente
+e 0 delete markers. O fixture deliberadamente contém MIME idênticos em duas
+contas, portanto o número de objetos não é o número de mensagens. As versões
+extras não provam perda nem corrupção: a multiplicidade de mensagens foi
+verificada pelo motor. Cada blob real pode ter latência, tamanho e política
+diferentes; não prometer taxa ou prazo de produção a partir desses números.
+
 ## Achados e decisão técnica
 
 * O JMAP limita concorrência de requests, e 8 downloads simultâneos por conta

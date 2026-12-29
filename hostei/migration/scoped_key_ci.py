@@ -20,8 +20,8 @@ def raw(auth):
     c=Jmap.__new__(Jmap);c.auth=auth;return c
 def expire(delta):
     return (datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=delta)).isoformat(timespec="seconds").replace("+00:00","Z")
-def create(admin,aid,ip,seconds):
-    out=method(admin,"x:ApiKey/set",{"accountId":aid,"create":{"x":{"description":"synthetic migration scoped key","expiresAt":expire(seconds),"allowedIps":{ip:True},"permissions":{"@type":"Replace","permissions":{p:True for p in PERMS}}}}})
+def create(admin,aid,ip,seconds,permissions=PERMS):
+    out=method(admin,"x:ApiKey/set",{"accountId":aid,"create":{"x":{"description":"synthetic migration scoped key","expiresAt":expire(seconds),"allowedIps":{ip:True},"permissions":{"@type":"Replace","permissions":{p:True for p in permissions}}}}})
     check(out[0]=="x:ApiKey/set","key creation method rejected: "+str(out[1].get("type","unknown")))
     created=(out[1].get("created") or {}).get("x")
     check(created is not None,"key creation rejected: "+str((out[1].get("notCreated") or {}).get("x",{}).get("type","unknown")))

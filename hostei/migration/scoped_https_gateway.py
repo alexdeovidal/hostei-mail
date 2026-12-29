@@ -43,11 +43,49 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         self.envelopes={}
         self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
         self.health=None
+        self.storage=None
         super().__init__(addr,Handler)
         self.timeout=1
         if os.getenv('HOSTEI_WINDOW_HEALTH')=='true':
             check(os.getenv('HOSTEI_MEMORY_GUARD')=='true')
             self.health=WindowHealth(config['work_until'],config['expires']);self.health.start()
+        if os.getenv("HOSTEI_STORAGE_GUARD_LAB")=="true":
+            # Deliberately impossible to enable outside synthetic fixture.
+            check(os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and self.health is not None)
+            from autonomous_storage_guard import StorageAdmission
+            with open("/run/migration/storage-policy.json","rb") as f:
+                policy=json.load(f)
+            check(set(policy)=={"windowId","deadlineNs","baseline","maxRecords"} and
+                  policy["deadlineNs"]==int(config["work_until"]*1_000_000_000))
+            self.storage=StorageAdmission("/run/migration-storage",policy["windowId"],policy["deadlineNs"],
+                                          policy["baseline"],policy["maxRecords"])
+            self.storage.check()
+    def storage_reserve(self,count):
+        if self.storage is None:return None
+        from autonomous_storage_guard import ScanRequired,WindowStopped
+        deadline=time.monotonic()+10
+        while True:
+            try:
+                self.health.admit()
+                return self.storage.reserve(count)
+            except ScanRequired:
+                # Bounded prior to payload/APPEND; do not send another request
+                # or retry APPEND. Wait for a post-drain complete scan.
+                if time.monotonic()>=deadline or time.time()>=self.cfg["work_until"]:
+                    try:self.storage.abort()
+                    except WindowStopped:raise ValueError("storage wait rejected")
+                time.sleep(.1)
+            except WindowStopped:raise ValueError("storage stopped")
+    def storage_preappend(self):
+        if self.storage is None:return
+        from autonomous_storage_guard import WindowStopped
+        try:self.storage.check();self.health.admit()
+        except WindowStopped:raise ValueError("storage stopped")
+    def storage_release(self,ticket,success):
+        if ticket is None:return
+        from autonomous_storage_guard import WindowStopped
+        try:self.storage.release(ticket,success=success)
+        except WindowStopped:pass # existing failure still propagates; sticky stop
     def server_close(self):
         if self.health is not None:self.health.close()
         super().server_close()
@@ -103,7 +141,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path=="/migration/status":
                     check(not url.query and self.server.health is not None)
                     LocalJmap(cfg,auths[0]) # same exact account authentication, never proxy arbitrary request
-                    response=json.dumps(self.server.health.status(),separators=(",",":")).encode()
+                    state=self.server.health.status()
+                    if self.server.storage is not None:
+                        from autonomous_storage_guard import WindowStopped
+                        try:self.server.storage.check()
+                        except WindowStopped:state["stop"]=True
+                    response=json.dumps(state,separators=(",",":")).encode()
                     self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
                 if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)
                 else:raise ValueError("raw downloads prohibited in v2 gateway")
@@ -114,13 +157,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     check(time.time()<cfg["work_until"] and typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
                     client=LocalJmap(cfg,auths[0])
                     self.server.reserve_envelope(client.aid,length)
+                    ticket=None;successful=False
+                    def reserve_manifest(count):
+                        nonlocal ticket
+                        ticket=self.server.storage_reserve(count)
                     try:
                         db=sqlite3.connect("/run/migration-ledger/receipts.sqlite",timeout=15)
-                        try: results=receive(self.rfile,length,client,db)
+                        try: results=receive(self.rfile,length,client,db,
+                                             before_payload=reserve_manifest,
+                                             before_append=self.server.storage_preappend)
                         finally:db.close()
                         response=json.dumps({"verified":results},separators=(",",":")).encode()
-                        self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
-                    finally:self.server.release_envelope(client.aid)
+                        self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);successful=True;return
+                    finally:
+                        try:self.server.release_envelope(client.aid)
+                        except BaseException:
+                            successful=False
+                            raise
+                        finally:self.server.storage_release(ticket,successful)
                 if path=="/jmap/":
                     check(0<length<=MAX_JSON and typ=="application/json")
                     body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,{LocalJmap(cfg,auths[0]).aid})

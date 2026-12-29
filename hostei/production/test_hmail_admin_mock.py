@@ -1,5 +1,6 @@
 """Test real HTTP entrypoint on loopback with fixture-only OIDC claim."""
 import http.client
+import json
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,8 @@ from wsgiref.simple_server import make_server, WSGIRequestHandler
 from hmail_admin_mock import AdminFixture,ORIGIN
 from provisioning_pool_mock import Pool,MockCustodian
 from test_provisioning_pool_mock import fixture_slot
+from test_hmail_telemetry_mock import fixture_bindings,fixture_sample
+from hmail_telemetry_mock import TelemetryStore
 
 class Quiet(WSGIRequestHandler):
     def log_message(self,*args):pass
@@ -22,11 +25,14 @@ class HTTPTests(unittest.TestCase):
         self.custody=MockCustodian(b"t"*32)
         self.pool=Pool(Path(self.tmp.name)/"pool.db",self.custody,fixture_sequential_http=True)
         slot=fixture_slot(10**10);self.pool.add_attested_slot(slot,self.custody.sign(slot))
-        self.app=AdminFixture(self.pool)
+        a=fixture_bindings(tenant='1'*32);b=fixture_bindings(tenant='2'*32,vps=a[0].vps)
+        self.telemetry=TelemetryStore(Path(self.tmp.name)/'telemetry.db',a+b,fixture_sequential_http=True)
+        for role in a:self.telemetry.ingest(*fixture_sample(role))
+        self.app=AdminFixture(self.pool,self.telemetry)
         self.ep=make_server("127.0.0.1",0,self.app,handler_class=Quiet)
         self.thread=threading.Thread(target=self.ep.serve_forever,daemon=True);self.thread.start()
     def tearDown(self):
-        self.ep.shutdown();self.thread.join();self.ep.server_close();self.pool.close();self.tmp.cleanup()
+        self.ep.shutdown();self.thread.join();self.ep.server_close();self.telemetry.close();self.pool.close();self.tmp.cleanup()
     def http(self,method,path="/",token=None,params=None,origin=ORIGIN):
         h={}
         if token:h["Cookie"]="__Host-hmail-fixture="+token
@@ -53,6 +59,17 @@ class HTTPTests(unittest.TestCase):
         self.assertNotIn("vault://",b);self.assertNotIn("access_key",b)
         no_mfa,_,_=self.session("master",mfa=False);self.assertEqual(self.http("GET",token=no_mfa)[0],401)
         expired,_,_=self.session("master",ttl=-1);self.assertEqual(self.http("GET",token=expired)[0],401)
+    def test_telemetry_read_only_api_and_no_private_fields(self):
+        self.assertEqual(self.http("GET","/telemetry")[0],401)
+        aud,_,_=self.session("auditor")
+        st,h,body=self.http("GET","/telemetry",aud);self.assertEqual(st,200)
+        self.assertIn("application/json",h["Content-Type"]);d=json.loads(body)
+        self.assertTrue(d["fixture"]);self.assertEqual(len(d["companies"]),2)
+        self.assertEqual(d["companies"]["1"*32]["storage"]["data"]["current_objects"],35)
+        self.assertEqual(d["companies"]["2"*32]["stalwart"]["state"],"SEM_DADOS")
+        self.assertNotIn("receipt_sha256",body);self.assertNotIn("fixture_key",body);self.assertNotIn("identity",body)
+        self.assertEqual(self.http("POST","/telemetry",aud,{"ignored":"x"})[0],405)
+        self.assertEqual(len(self.app.requests),0)
     def test_role_and_csrf_and_no_get_mutation(self):
         auditor,_,c=self.session("auditor")
         st,h,b=self.http("GET",token=auditor);self.assertNotIn("Cadastrar empresa",b)

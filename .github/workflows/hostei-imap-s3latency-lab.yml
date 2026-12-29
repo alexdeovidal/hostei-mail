@@ -61,8 +61,9 @@ jobs:
           set -euo pipefail
           bash integration/stalwart/prepare-stalwart-cli.sh
           cli=integration/stalwart/stalwart-cli
-          openssl rand 32 > "$RUNNER_TEMP/fixture-blob.key"
-          chmod 0444 "$RUNNER_TEMP/fixture-blob.key" # random disposable material only
+          openssl rand -base64 32 > "$RUNNER_TEMP/fixture-blob.key"
+          sudo chown 2000:2000 "$RUNNER_TEMP/fixture-blob.key"
+          sudo chmod 0400 "$RUNNER_TEMP/fixture-blob.key"
           docker network create hostei-migration-net
           docker run -d --name hostei-migration-dest --network hostei-migration-net --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --sysctl net.ipv4.ip_unprivileged_port_start=0 -p 127.0.0.1:18080:8080 -p 127.0.0.1:22025:587 -v "$RUNNER_TEMP/fixture-blob.key:/keys/blob.key:ro" -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret hostei-stalwart:hardened-candidate
           wait_http() {

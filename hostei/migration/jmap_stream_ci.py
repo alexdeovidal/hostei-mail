@@ -9,7 +9,8 @@ CAP=["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]
 FIXTURE_USERS=("alice@example.org","bob@example.org")
 def guard_path(url):
     p=urllib.parse.urlsplit(url)
-    check(p.scheme=="http" and p.hostname in ("127.0.0.1","localhost") and p.port in (8080,18080) and not p.username and not p.password and not p.fragment,"session URL outside fixture")
+    check(((p.scheme=="http" and p.hostname in ("127.0.0.1","localhost") and p.port in (8080,18080)) or (p.scheme in ("http","https") and p.hostname=="mail.example.org" and p.port in (None,443,8080,18080))) and not p.username and not p.password and not p.fragment,"session URL outside fixture")
+    # Only map the exact synthetic bootstrap authority to the fixed loopback socket.
     return p.path+("?" + p.query if p.query else "")
 
 class Jmap:
@@ -56,7 +57,7 @@ class Jmap:
         check(b["size"]==size,"upload size mismatch")
         received=datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc).isoformat().replace("+00:00","Z")
         r=self.call("Email/import",{"emails":{"x":{"blobId":b["blobId"],"mailboxIds":{folder:True},"keywords":self.keywords(flags),"receivedAt":received}}})
-        check("x" in r.get("created",{}),"Email/import rejected")
+        check("x" in (r.get("created") or {}),"Email/import rejected: "+str((r.get("notCreated") or {}).get("x",{}).get("type","unknown")))
         return r["created"]["x"]["id"]
     def get(self,id):
         r=self.call("Email/get",{"ids":[id],"properties":["id","blobId","mailboxIds","keywords","receivedAt","size"]})

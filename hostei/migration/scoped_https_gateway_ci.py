@@ -64,8 +64,8 @@ def main():
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
-        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailQuery"))
-        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailQuery"))
+        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
+        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")

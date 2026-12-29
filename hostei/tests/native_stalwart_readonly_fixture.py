@@ -13,7 +13,8 @@ from stalwart_readonly_adapter import CountAdapter,AdapterGate,transport,PERMISS
 
 def basic(u,p):return "Basic "+base64.b64encode((u+":"+p).encode()).decode()
 def rows(kind):
-    return [json.loads(x) for x in f.cli("query",kind,"--json",capture_output=True,text=True).stdout.splitlines() if x.strip()]
+    fields={"Account":"id,name,domainId,emailAddress","Domain":"id,name","Role":"id,description"}
+    return [json.loads(x) for x in f.cli("query",kind,"--fields",fields[kind],"--json",capture_output=True,text=True).stdout.splitlines() if x.strip()]
 def one(seq,predicate):
     vals=[x for x in seq if predicate(x)]
     assert len(vals)==1,"fixture_lookup"
@@ -49,6 +50,7 @@ def main():
         if custom:args+=["--field","roles="+json.dumps({"@type":"Custom","roleIds":{role:True}},separators=(",",":"))]
         f.cli(*args,capture_output=True)
     accounts=rows("Account")
+    print("Synthetic account row count",len(accounts),"fields",sorted(set().union(*(x.keys() for x in accounts))),flush=True)
     svc=one(accounts,lambda x:x.get("name")=="telemetry")["id"]
     alice=one(accounts,lambda x:x.get("name")=="alice")["id"]
     source=f.ENV["STALWART_URL"];host=f.HOST

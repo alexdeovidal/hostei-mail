@@ -134,7 +134,7 @@ function LoginPageContent() {
             />
           </div>
           {(loginShowHeading || isAddAccountMode) && (
-            <h1 className="text-2xl font-semibold text-foreground tracking-tight">
+            <h1 className={cn("text-2xl font-semibold text-foreground tracking-tight", appName === "Hmail" && !isAddAccountMode && "sr-only")}>
               {isAddAccountMode ? t("add_account_title") : brandedAppName || t("sign_in")}
             </h1>
           )}

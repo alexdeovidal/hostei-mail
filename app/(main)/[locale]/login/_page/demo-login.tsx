@@ -24,7 +24,7 @@ export function DemoLoginPage({ page, actions }: LoginParts) {
             style={loginLogoStyle}
           />
         </div>
-        <h1 className="text-3xl font-bold text-foreground tracking-tight">
+        <h1 className={cn("text-3xl font-bold text-foreground tracking-tight", appName === "Hmail" && "sr-only")}>
           {appName}
         </h1>
         <p className="text-base text-muted-foreground mt-2 max-w-xs mx-auto leading-relaxed">

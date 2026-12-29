@@ -55,12 +55,13 @@ export default async function manifest(): Promise<ExtendedManifest> {
   const domainOverrides = hostBranding(requestHeaders);
   const branded = <T,>(key: BrandingOverrideKey, fallback: T): T => brandedSetting(domainOverrides, key, fallback);
 
-  const appName =
+  const hmailBranding = process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1";
+  const appName = hmailBranding ? "Hmail" :
     branded<string>("appName", "") ||
     process.env.NEXT_PUBLIC_APP_NAME ||
     "Bulwark Webmail";
 
-  const shortName = branded<string>("appShortName", "") || appName;
+  const shortName = hmailBranding ? "Hmail" : branded<string>("appShortName", "") || appName;
   const description =
     branded<string>("appDescription", "") ||
     "Self-hosted webmail for mail, calendar, contacts and files, built on JMAP";

@@ -37,7 +37,8 @@ export async function GET(request: NextRequest) {
   const domainOverrides = hostBranding(request);
   const branded = <T,>(key: BrandingOverrideKey, fallback: T): T => brandedSetting(domainOverrides, key, fallback);
 
-  const appName =
+  const hmailBranding = process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1';
+  const appName = hmailBranding ? 'Hmail' :
     branded<string>('appName', '') || process.env.NEXT_PUBLIC_APP_NAME || 'Webmail';
   // A host bound to one server (#2273) gets that server as its only one, the
   // global server and provider included: the others belong to someone else.
@@ -72,10 +73,10 @@ export async function GET(request: NextRequest) {
       stalwartJmapPassthroughEnabled,
       devMode: configManager.get<boolean>('devMode', false),
       faviconUrl: branded<string>('faviconUrl', '/branding/Bulwark_Favicon.svg'),
-      appLogoLightUrl: branded<string>('appLogoLightUrl', ''),
-      appLogoDarkUrl: branded<string>('appLogoDarkUrl', ''),
-      loginLogoLightUrl: branded<string>('loginLogoLightUrl', '/branding/Bulwark_Logo_Color.svg'),
-      loginLogoDarkUrl: branded<string>('loginLogoDarkUrl', '/branding/Bulwark_Logo_White.svg'),
+      appLogoLightUrl: hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoLightUrl', ''),
+      appLogoDarkUrl: hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoDarkUrl', ''),
+      loginLogoLightUrl: hmailBranding ? '/branding/Hmail_Wordmark_Light.svg' : branded<string>('loginLogoLightUrl', '/branding/Bulwark_Logo_Color.svg'),
+      loginLogoDarkUrl: hmailBranding ? '/branding/Hmail_Wordmark_Dark.svg' : branded<string>('loginLogoDarkUrl', '/branding/Bulwark_Logo_White.svg'),
       loginCompanyName: branded<string>('loginCompanyName', ''),
       loginImprintUrl: branded<string>('loginImprintUrl', ''),
       loginPrivacyPolicyUrl: branded<string>('loginPrivacyPolicyUrl', ''),

@@ -298,10 +298,13 @@ export function MvTopBar({
           aria-label={accountAddress ? undefined : appName}
         >
           {logoUrl ? <img src={logoUrl} alt="" className="w-8 h-8 object-contain" /> : null}
+          {appName === "Hmail" && logoUrl && accountAddress && (
+            <span aria-hidden="true" className="text-xl font-semibold text-primary">mail</span>
+          )}
           {accountAddress ? (
             <span data-testid="mv-topbar-account" className="max-w-[14rem] text-base leading-none text-foreground truncate" dir="ltr" title={accountAddress}>{accountAddress}</span>
           ) : (
-            <span className="text-[1.375rem] leading-none text-foreground truncate">{appName}</span>
+            <span className="text-[1.375rem] leading-none text-foreground truncate">{appName === "Hmail" && logoUrl ? "mail" : appName}</span>
           )}
         </Link>
       </div>

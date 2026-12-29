@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NEXT_PUBLIC_HOSTEI_VISUAL=1 \
-NEXT_PUBLIC_APP_NAME='Hostei Mail' \
+NEXT_PUBLIC_APP_NAME='Hmail' \
 NEXT_PUBLIC_DEFAULT_LOCALE=pt \
 LITE_LOCALES='en,pt' \
-LITE_APP_NAME='Hostei Mail' \
+LITE_APP_NAME='Hmail' \
 LITE_DEMO_MODE=true \
 LITE_ALLOW_CUSTOM_ENDPOINT=false \
 LITE_REMEMBER_ME=false \

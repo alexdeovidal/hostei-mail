@@ -268,7 +268,7 @@ export function useConfig(): AppConfig {
   // Already fetched: its state from the first render, and nothing to set after mounting.
   const fromCache = useRef(configCache);
   const [config, setConfig] = useState<AppConfig>(() => fromCache.current ? configState(fromCache.current) : {
-    appName: configCache?.appName || 'Webmail',
+    appName: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : configCache?.appName || 'Webmail',
     jmapServerUrl: configCache?.jmapServerUrl || '',
     oauthEnabled: configCache?.oauthEnabled || false,
     oauthOnly: configCache?.oauthOnly || false,
@@ -285,10 +285,10 @@ export function useConfig(): AppConfig {
     stalwartJmapPassthroughEnabled: configCache?.stalwartJmapPassthroughEnabled ?? true,
     devMode: configCache?.devMode || false,
     faviconUrl: configCache?.faviconUrl || '/branding/Bulwark_Favicon.svg',
-    appLogoLightUrl: configCache?.appLogoLightUrl || '',
-    appLogoDarkUrl: configCache?.appLogoDarkUrl || '',
-    loginLogoLightUrl: configCache?.loginLogoLightUrl || '/branding/Bulwark_Logo_Color.svg',
-    loginLogoDarkUrl: configCache?.loginLogoDarkUrl || '/branding/Bulwark_Logo_White.svg',
+    appLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoLightUrl || '',
+    appLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoDarkUrl || '',
+    loginLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : configCache?.loginLogoLightUrl || '/branding/Bulwark_Logo_Color.svg',
+    loginLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : configCache?.loginLogoDarkUrl || '/branding/Bulwark_Logo_White.svg',
     loginCompanyName: configCache?.loginCompanyName || '',
     loginImprintUrl: configCache?.loginImprintUrl || '',
     loginPrivacyPolicyUrl: configCache?.loginPrivacyPolicyUrl || '',

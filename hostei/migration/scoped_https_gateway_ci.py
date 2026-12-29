@@ -2,7 +2,7 @@
 import datetime,hashlib,http.client,io,json,os,pathlib,ssl,subprocess,tempfile,time,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from jmap_stream_ci import Jmap,CAP,check
-from scoped_key_ci import raw,method,create
+from scoped_key_ci import raw,method,create,PERMS
 
 def docker(*args):
     return subprocess.run(["docker",*args],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True).stdout.strip()
@@ -91,6 +91,43 @@ def main():
             check(sums==[hashlib.sha256(data).hexdigest()]*4,"parallel exact wire readback")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder}})["ids"])==5,"parallel multiplicity")
             print("PASS four parallel pinned TLS uploads and exact MIME readbacks")
+            class SyntheticReader:
+                def __init__(self,n):
+                    self.n=n;self.head=b"Subject: synthetic oversize MIME\r\nContent-Type: text/plain\r\n\r\n";self.sha=hashlib.sha256()
+                def read(self,n):
+                    m=min(n,self.n)
+                    if not m:return b""
+                    h=self.head[:m];self.head=self.head[len(h):]
+                    k=m-len(h);b=h+(b"x"*76+b"\r\n")*(k//78)+b"x"*(k%78)
+                    self.n-=len(b);self.sha.update(b);return b
+            bigsize=99*1024*1024
+            # Ordinary key still enforces its engine max upload; no global setting changed.
+            try:c.request("POST",c.upload,headers={"Content-Type":"message/rfc822"},stream=SyntheticReader(51*1024*1024),length=51*1024*1024)
+            except Exception:pass
+            else:raise RuntimeError("ordinary key accepted oversized fixture")
+            lk,ls=create(admin,alice.aid,GATE+"/32",300,PERMS+("unlimitedUploads",))
+            large=GatewayClient(ls,p/"tls.crt",alice.aid)
+            try:
+                reader=SyntheticReader(bigsize);blob=json.loads(large.request("POST",large.upload,headers={"Content-Type":"message/rfc822"},stream=reader,length=bigsize))
+                check(reader.n==0 and blob["size"]==bigsize,"large upload size")
+                result=large.call("Email/import",{"emails":{"x":{"blobId":blob["blobId"],"mailboxIds":{folder:True},"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}}})
+                check("x" in (result.get("created") or {}),"large import rejected: "+str((result.get("notCreated") or {}).get("x",{}).get("type","unknown")))
+                largeid=result["created"]["x"]["id"];e=large.get(largeid)
+                url=large.session["downloadUrl"].replace("{accountId}",large.aid).replace("{blobId}",e["blobId"]).replace("{name}","fixture.eml").replace("{type}","message%2Frfc822")
+                u=urllib.parse.urlsplit(url);conn=large.conn()
+                try:
+                    conn.request("GET",u.path+("?"+u.query if u.query else ""),headers={"Host":"mail.example.org:8443","Authorization":large.auth});resp=conn.getresponse();check(resp.status==200,"large readback HTTP")
+                    h=hashlib.sha256();n=0
+                    while True:
+                        b=resp.read(1024*1024)
+                        if not b:break
+                        n+=len(b);h.update(b)
+                    check(n==bigsize and h.hexdigest()==reader.sha.hexdigest(),"large wire digest mismatch")
+                finally:conn.close()
+                check(e["keywords"].get("$seen") and e["receivedAt"]=="2023-11-14T22:13:20Z","large metadata")
+                print("PASS per-account expiring unlimitedUploads key streamed and imported 99 MiB, exact wire hash/flags/date; ordinary key rejected >50 MB")
+            finally:
+                out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[lk]});check(lk in out[1].get("destroyed",[]),"large key revoke failed")
             def bad_method(name,args):
                 body=json.dumps({"using":CAP,"methodCalls":[[name,args,"c"]]}).encode()
                 check(c.bad("/jmap/",body)==403,"forbidden method got through")

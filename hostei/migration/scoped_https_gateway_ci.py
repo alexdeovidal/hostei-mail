@@ -1,5 +1,5 @@
 """Exact hardened fixture behind isolated source-IP TLS gateway."""
-import datetime,hashlib,http.client,io,json,os,pathlib,ssl,subprocess,tempfile,time,urllib.parse
+import datetime,hashlib,http.client,io,json,os,pathlib,ssl,struct,subprocess,tempfile,time,urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from jmap_stream_ci import Jmap,CAP,check
 from scoped_key_ci import raw,method,create
@@ -67,9 +67,10 @@ def main():
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
             (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid],"expires":time.time()+900,"port":8443}))
+            ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m",image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
@@ -91,6 +92,26 @@ def main():
             check(sums==[hashlib.sha256(data).hexdigest()]*4,"parallel exact wire readback")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder}})["ids"])==5,"parallel multiplicity")
             print("PASS four parallel pinned TLS uploads and exact MIME readbacks")
+            def envelope(items,account=alice.aid,corrupt=False):
+                records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]
+                m=json.dumps({"version":1,"accountId":account,"records":records}).encode()
+                payload=struct.pack(">I",len(m))+m+b"".join(raw for _,raw in items)
+                if corrupt:payload=payload[:-1]+bytes([payload[-1]^1])
+                conn=c.conn()
+                try:
+                    conn.request("POST","/migration/envelope",body=payload,headers={"Host":"mail.example.org:8443","Authorization":c.auth,"Content-Type":"application/vnd.hostei.mail-envelope"})
+                    response=conn.getresponse();return response.status,response.read()
+                finally:conn.close()
+            # 16 distinct source receipts with duplicate MIME content.
+            items=[(i,data) for i in range(16)]
+            status,body=envelope(items);check(status==200,"envelope failed")
+            verified=json.loads(body)["verified"];check(len(verified)==16 and len({v["destinationId"] for v in verified})==16,"envelope IDs")
+            status,body=envelope(items);check(status==200 and json.loads(body)["verified"]==verified,"repeat envelope changed IDs")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==21,"envelope multiplicity")
+            check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
+            check(envelope([(18,data)],account=bob.aid)[0]==403,"wrong account accepted")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==21,"negative tests created data")
+            print("PASS bounded envelope 16 files, duplicate MIME, exact readback, retry same IDs, wrong account and corrupt body refused")
             def bad_method(name,args):
                 body=json.dumps({"using":CAP,"methodCalls":[[name,args,"c"]]}).encode()
                 check(c.bad("/jmap/",body)==403,"forbidden method got through")

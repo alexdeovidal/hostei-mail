@@ -28,13 +28,15 @@ export async function readProfilePhoto(client: ProfilePhotoClient, accountId: st
   const data = await client.getBulwarkMetadata(accountId, { private: true });
   if (!data) throw new Error('profile-photo-unavailable');
   const value = data[PROFILE_PHOTO_KEY];
-  return isProfilePhoto(value) ? value : null;
+  // Stalwart 1.3 requires each namespace to be a JSON object, not a scalar.
+  const jpeg = value && typeof value === 'object' && !Array.isArray(value) ? (value as { jpeg?: unknown }).jpeg : null;
+  return isProfilePhoto(jpeg) ? jpeg : null;
 }
 
 export async function writeProfilePhoto(client: ProfilePhotoClient, accountId: string, photo: string | null): Promise<void> {
   if (client.getAccountId() !== accountId || !supportsProfilePhoto(client)) throw new Error('profile-photo-unavailable');
   if (photo !== null && !isProfilePhoto(photo)) throw new Error('profile-photo-invalid');
-  await client.setBulwarkMetadata(accountId, PROFILE_PHOTO_KEY, photo, { private: true });
+  await client.setBulwarkMetadata(accountId, PROFILE_PHOTO_KEY, photo === null ? null : { jpeg: photo }, { private: true });
 }
 
 /** Reject non-raster content even if it was relabelled with an accepted MIME. */

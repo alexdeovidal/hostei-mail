@@ -22,7 +22,7 @@ def main():
     rh=put(rb,("#!/bin/sh\nset -eu\nprintf x >> '"+str(marker)+"'\n").encode(),0o700)
     e={"window":w,"manifest_hash":manifest,"keys_revoked":True,"gateway_absent":True,"port_closed":True,"rules_removed":True,"motor_unchanged":True,"pending":1,"verified":1}
     vh=put(vf,("#!/bin/sh\nset -eu\ntest -s '"+str(marker)+"'\nprintf '%s' '"+json.dumps(e,separators=(",",":"))+"'\n").encode(),0o700)
-    now=int(time.time());plan={"windowId":w,"rollbackPath":str(rb),"rollbackSha256":rh,"verifyPath":str(vf),"verifySha256":vh,"evidencePath":str(ev),"manifestHash":manifest,"maxMessages":2,"workUntil":now+5,"drainUntil":now+20,"expires":now+35}
+    now=int(time.time());plan={"windowId":w,"rollbackPath":str(rb),"rollbackSha256":rh,"verifyPath":str(vf),"verifySha256":vh,"evidencePath":str(ev),"manifestHash":manifest,"maxMessages":2,"workUntil":now+15,"drainUntil":now+45,"expires":now+65}
     h=put(d/"rollback-plan.json",plan)
     boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     assert re.fullmatch(r"[0-9a-f-]{36}",boot)

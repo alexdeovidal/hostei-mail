@@ -48,6 +48,7 @@ interface AccountSwitcherProps {
 function AccountAvatar({ account, accounts, size = "sm" }: { account: AccountEntry; accounts: AccountEntry[]; size?: "sm" | "md" | "xl" }) {
   return (
     <Avatar
+      profileAccountId={account.id}
       name={accountAvatarName(account, accounts)}
       email={account.email || account.username}
       size="sm"
@@ -70,6 +71,7 @@ function AllAccountsAvatar({ accounts, size = "sm" }: { accounts: AccountEntry[]
       {shown.map((account, index) => (
         <Avatar
           key={account.id}
+          profileAccountId={account.id}
           name={accountAvatarName(account, accounts)}
           email={account.email || account.username}
           size="sm"

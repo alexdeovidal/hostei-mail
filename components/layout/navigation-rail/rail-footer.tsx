@@ -187,6 +187,7 @@ export function renderRailFooter({
                 title={`${toUnicodeEmail(account.displayName || account.label)} (${toUnicodeEmail(account.email || account.username)})`}
               >
                 <Avatar
+                  profileAccountId={account.id}
                   name={accountAvatarName(account, accounts)}
                   email={account.email || account.username}
                   size="sm"

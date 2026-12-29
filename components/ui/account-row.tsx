@@ -38,6 +38,7 @@ export function AccountRow({ account, accounts, active = false, disabled, onClic
       )}
     >
       <Avatar
+        profileAccountId={account.id}
         name={accountAvatarName(account, accounts)}
         email={account.email || account.username}
         size="sm"

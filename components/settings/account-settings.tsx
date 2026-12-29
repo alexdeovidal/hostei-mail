@@ -23,6 +23,7 @@ import { usePolicyStore } from '@/stores/policy-store';
 import { AccountArchiveSettings } from './account-archive-settings';
 import { SignOutRow } from './sign-out-row';
 import { YourNameRow } from './your-name-row';
+import { ProfilePhotoRow } from './profile-photo-row';
 import { EmailAddressesSection } from './identity-settings';
 import { MultipleAccountsSection } from './layout-settings';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -123,6 +124,7 @@ export function AccountSettings() {
         {/* One name: the primary address's, what recipients see (settings-p2-2).
             Stalwart's principal description is an admin's field and isn't shown. */}
         <YourNameRow fallbackName={displayName} />
+        <ProfilePhotoRow key={activeAccountId} accountId={activeAccountId} name={displayName} email={email ?? undefined} />
 
         {/* Email Address */}
         <SettingItem label={t('email.label')}>
@@ -356,6 +358,7 @@ function AccountRow({
 
       <div className="relative flex-shrink-0">
         <Avatar
+          profileAccountId={account.id}
           name={account.displayName || account.label}
           email={account.email || account.username}
           size="sm"

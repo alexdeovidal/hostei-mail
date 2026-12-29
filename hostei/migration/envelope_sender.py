@@ -13,10 +13,11 @@ def digest_file(source,row):
         while r.read(BLOCK):pass
         e=os.fstat(f.fileno());require(verify_meta(e,row) and s.st_ctime_ns==e.st_ctime_ns,"source drift")
         return r.sha.hexdigest()
-def send_new(db,source,ids,client,boxids,custom,ref_key):
+def send_new(db,source,ids,client,boxids,custom,ref_key,protocol_version=None):
     require(type(ref_key)==bytes and len(ref_key)==32,"reference key must be protected and stable per migration")
     require(1<=len(ids)<=MAX_COUNT and len(set(ids))==len(ids),"batch bounds")
-    v2=os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOSTEI_FIXTURE_UIDREADBACK')=='true'
+    require(protocol_version in (None,1,2),'unsupported protocol version')
+    v2=protocol_version==2 or (protocol_version is None and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOSTEI_FIXTURE_UIDREADBACK')=='true')
     if v2:
         import receipt_v2
         receipt_v2.schema(db)

@@ -116,7 +116,7 @@ def receive(stream,length,client,db):
                         return imap.multiappend(session,path,[rec[j] for j in js],[payload[j] for j in js])
                     for offset in range(0,len(tasks),len(sessions)):
                         window=tasks[offset:offset+len(sessions)]
-                        require(time.time()<client.cfg["expires"])
+                        require(time.time()<client.cfg.get("work_until",client.cfg["expires"]))
                         futures={pool.submit(run_task,sessions[n],js):js for n,js in enumerate(window)}
                         failure=None
                         for f in as_completed(futures):

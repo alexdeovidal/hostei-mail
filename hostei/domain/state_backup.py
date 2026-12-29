@@ -312,10 +312,13 @@ def verify_restore(reader,receipt,cert,key,dest):
 
 def production_pin():
     require(os.geteuid()==0,"root_required")
-    p=subprocess.run(["docker","inspect",CONTAINER],capture_output=True,timeout=10)
-    require(p.returncode==0,"container_missing"); data=json.loads(p.stdout)[0]
-    require(data["Image"]==IMAGE and data["State"]["Running"] and data["Name"]=="/"+CONTAINER,"container_pin")
-    mounts=[m for m in data["Mounts"] if m["Destination"]=="/app/data"]
+    p=subprocess.run(["docker","inspect","--format",'{{json .Image}} {{json .State.Running}} {{json .Name}} {{json .Mounts}}',CONTAINER],capture_output=True,timeout=10)
+    require(p.returncode==0,"container_missing")
+    decoder=json.JSONDecoder(); fields=[]; tail=p.stdout.decode().strip()
+    for _ in range(4):
+        val,end=decoder.raw_decode(tail);fields.append(val);tail=tail[end:].lstrip()
+    require(not tail and fields[:3]==[IMAGE,True,"/"+CONTAINER],"container_pin")
+    mounts=[m for m in fields[3] if m["Destination"]=="/app/data"]
     require(len(mounts)==1 and mounts[0]["Source"]==VOLUME and mounts[0]["Type"]=="volume" and mounts[0]["Name"]=="hboxai-webmail_hboxai-webmail-data","volume_pin")
     # No raw inspect, env, file names, or credentials output.
 def client(cfg):
@@ -341,7 +344,7 @@ def main():
         # No Docker writes, no motor connection, no session-key access.
         result=daily(VOLUME,cfg["journal_dir"],cfg["metadata_cert"],cfg["metadata_fingerprint"],client(cfg))
         print(result["status"],result["day"],"receipt_private")
-    except (OSError,ValueError,Gate,subprocess.SubprocessError):
+    except Exception:
         # Do not leak file names, provider URL/errors, hashes, or credentials.
         print("HBOXAI_STATE_BACKUP_FAILED_CLOSED",flush=True);raise SystemExit(1) from None
 if __name__=="__main__":main()

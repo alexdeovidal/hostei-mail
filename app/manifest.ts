@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND, hboxAiTagline } from "@/lib/hboxai-brand";
 import type { MetadataRoute } from "next";
 import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
@@ -56,16 +57,17 @@ export default async function manifest(): Promise<ExtendedManifest> {
   const branded = <T,>(key: BrandingOverrideKey, fallback: T): T => brandedSetting(domainOverrides, key, fallback);
 
   const hmailBranding = process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1";
-  const appName = hmailBranding ? "Hmail" :
+  const appName = HBOX_AI_BRANDING ? HBOX_AI_BRAND.name : hmailBranding ? "Hmail" :
     branded<string>("appName", "") ||
     process.env.NEXT_PUBLIC_APP_NAME ||
     "Bulwark Webmail";
 
-  const shortName = hmailBranding ? "Hmail" : branded<string>("appShortName", "") || appName;
-  const description =
+  const shortName = HBOX_AI_BRANDING ? HBOX_AI_BRAND.name : hmailBranding ? "Hmail" : branded<string>("appShortName", "") || appName;
+  const locale = localeFromAcceptLanguage(requestHeaders.get("accept-language"), routing.locales) ?? routing.defaultLocale;
+  const description = HBOX_AI_BRANDING ? hboxAiTagline(locale) :
     branded<string>("appDescription", "") ||
     "Self-hosted webmail for mail, calendar, contacts and files, built on JMAP";
-  const themeColor = branded<string>("pwaThemeColor", "") || "#ffffff";
+  const themeColor = HBOX_AI_BRANDING ? HBOX_AI_BRAND.theme : branded<string>("pwaThemeColor", "") || "#ffffff";
   const backgroundColor = branded<string>("pwaBackgroundColor", "") || "#ffffff";
 
   // If pwaIconUrl or faviconUrl was explicitly configured (admin override,
@@ -80,7 +82,11 @@ export default async function manifest(): Promise<ExtendedManifest> {
     sources.pwaIconUrl?.source !== "default" ||
     sources.faviconUrl?.source !== "default";
 
-  const icons: MetadataRoute.Manifest["icons"] = hasCustomIcon
+  const icons: MetadataRoute.Manifest["icons"] = HBOX_AI_BRANDING ? [
+    { src: withBase(HBOX_AI_BRAND.icon192), sizes: "192x192", type: "image/png", purpose: "any" },
+    { src: withBase(HBOX_AI_BRAND.icon512), sizes: "512x512", type: "image/png", purpose: "any" },
+    { src: withBase(HBOX_AI_BRAND.maskable512), sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ] : hasCustomIcon
     ? [
         { src: withBase("/api/pwa-icon/192"), sizes: "192x192", type: "image/png", purpose: "any" },
         { src: withBase("/api/pwa-icon/512"), sizes: "512x512", type: "image/png", purpose: "any" },
@@ -102,7 +108,7 @@ export default async function manifest(): Promise<ExtendedManifest> {
     namespace: "pwaLaunch",
   });
   const shortcutIcons = [{
-    src: withBase(hasCustomIcon ? "/api/pwa-icon/192" : "/icon-192x192.png"),
+    src: withBase(HBOX_AI_BRANDING ? HBOX_AI_BRAND.icon192 : hasCustomIcon ? "/api/pwa-icon/192" : "/icon-192x192.png"),
     sizes: "192x192",
     type: "image/png",
   }];
@@ -126,6 +132,7 @@ export default async function manifest(): Promise<ExtendedManifest> {
     // admin/env global; resized on the fly via /api/pwa-screenshot/[variant]);
     // otherwise fall back to the built-in Bulwark screenshots from public/.
     screenshots: (() => {
+      if (HBOX_AI_BRANDING) return []; // Never advertise screenshots from the former product.
       const hasMobile =
         !!domainOverrides.pwaScreenshotMobileUrl ||
         sources.pwaScreenshotMobileUrl?.source !== "default";

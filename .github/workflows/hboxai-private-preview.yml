@@ -1,0 +1,44 @@
+name: HBox AI - private Lite preview export
+on:
+  push:
+    branches: [hboxai-webmail-brand]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      SENTRYCLI_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: bash hostei/build-visual-demo.sh
+      - name: Verify export and pack preview
+        run: |
+          python3 - <<'PY2'
+          import hashlib,json,pathlib
+          root=pathlib.Path('out')
+          c=json.loads((root/'config.json').read_text())
+          assert c['appName']=='HBox AI' and c['demoMode'] and c['noThirdPartyTraffic']
+          m=json.loads((root/'manifest.webmanifest').read_text())
+          assert m['name']==m['short_name']=='HBox AI'
+          for p,h in [('SVG/HBoxAI-Logo.svg','81f08000cb2a17ec34ae309bf445b9f773dd31cabc5b75dcf6ce3c6aaa45af14'),('SVG/HBoxAI-Logo-Escuro.svg','c4b8af35d7e486ba40bbbea65de25599dca4c8f19143cd0f9f2682d7c31fc07d'),('SVG/HBoxAI-Icone.svg','fe4a3c53f9a0c23d6de1ad950f7920e9e3e69277b9c29f78cfe5c4b680ef9616')]:
+              assert hashlib.sha256((root/'branding/hboxai'/p).read_bytes()).hexdigest()==h
+          print('Exact official logo and private fictional demo export verified.')
+          PY2
+          tar -czf "${{ runner.temp }}/hboxai-preview.tar.gz" -C out .
+          sha256sum "${{ runner.temp }}/hboxai-preview.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hboxai-private-preview
+          path: ${{ runner.temp }}/hboxai-preview.tar.gz
+          retention-days: 7
+          if-no-files-found: error

@@ -1329,3 +1329,23 @@ html[data-tab-drag] :is(iframe, [data-sidebar-app-frames], [data-sidebar-app-fra
 [data-hostei-visual][data-interface-layout="mountain-view"] [data-mv-card] {
   border: 1px solid var(--color-border);
 }
+
+/* HBox AI: exact palette from the supplied brand package. Higher contrast
+   text colors use the supplied navy and cobalt rather than pale sky blue. */
+:root[data-hboxai-branding]:not(.dark) {
+  --color-primary: var(--brand-primary, #0D4CE6);
+  --color-primary-foreground: var(--brand-primary-foreground, #ffffff);
+  --color-ring: #0D4CE6;
+  --color-accent: var(--brand-accent, #e8f2ff);
+  --color-accent-foreground: var(--brand-accent-foreground, #081734);
+  --color-selection: var(--brand-accent, #e8f2ff);
+  --color-selection-foreground: var(--brand-accent-foreground, #081734);
+  --color-unread: var(--brand-primary, #0D4CE6);
+}
+:root[data-hboxai-branding].dark {
+  --color-primary: var(--brand-dark-primary, #00BFB5);
+  --color-primary-foreground: var(--brand-dark-primary-foreground, #081734);
+  --color-ring: #00BFB5;
+  --color-accent: var(--brand-dark-accent, #142d4b);
+  --color-accent-foreground: var(--brand-dark-accent-foreground, #dcf9f7);
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import { useState, useEffect, useRef } from 'react';
 import { usePolicyStore } from '@/stores/policy-store';
 import { apiFetch } from '@/lib/browser-navigation';
@@ -268,7 +269,7 @@ export function useConfig(): AppConfig {
   // Already fetched: its state from the first render, and nothing to set after mounting.
   const fromCache = useRef(configCache);
   const [config, setConfig] = useState<AppConfig>(() => fromCache.current ? configState(fromCache.current) : {
-    appName: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : configCache?.appName || 'Webmail',
+    appName: HBOX_AI_BRANDING ? HBOX_AI_BRAND.name : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : configCache?.appName || 'Webmail',
     jmapServerUrl: configCache?.jmapServerUrl || '',
     oauthEnabled: configCache?.oauthEnabled || false,
     oauthOnly: configCache?.oauthOnly || false,
@@ -284,19 +285,19 @@ export function useConfig(): AppConfig {
     stalwartFeaturesEnabled: configCache?.stalwartFeaturesEnabled ?? true,
     stalwartJmapPassthroughEnabled: configCache?.stalwartJmapPassthroughEnabled ?? true,
     devMode: configCache?.devMode || false,
-    faviconUrl: configCache?.faviconUrl || '/branding/Bulwark_Favicon.svg',
-    appLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoLightUrl || '',
-    appLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoDarkUrl || '',
-    loginLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : configCache?.loginLogoLightUrl || '/branding/Bulwark_Logo_Color.svg',
-    loginLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : configCache?.loginLogoDarkUrl || '/branding/Bulwark_Logo_White.svg',
+    faviconUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.favicon : configCache?.faviconUrl || '/branding/Bulwark_Favicon.svg',
+    appLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoLightUrl || '',
+    appLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : configCache?.appLogoDarkUrl || '',
+    loginLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.light : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : configCache?.loginLogoLightUrl || '/branding/Bulwark_Logo_Color.svg',
+    loginLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.dark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : configCache?.loginLogoDarkUrl || '/branding/Bulwark_Logo_White.svg',
     loginCompanyName: configCache?.loginCompanyName || '',
     loginImprintUrl: configCache?.loginImprintUrl || '',
     loginPrivacyPolicyUrl: configCache?.loginPrivacyPolicyUrl || '',
     loginWebsiteUrl: configCache?.loginWebsiteUrl || '',
     loginUsernamePlaceholder: configCache?.loginUsernamePlaceholder || '',
     loginForgotPasswordUrl: configCache?.loginForgotPasswordUrl || '',
-    loginLogoMaxHeight: configCache?.loginLogoMaxHeight || '',
-    loginLogoMaxWidth: configCache?.loginLogoMaxWidth || '',
+    loginLogoMaxHeight: HBOX_AI_BRANDING ? '60px' : configCache?.loginLogoMaxHeight || '',
+    loginLogoMaxWidth: HBOX_AI_BRANDING ? '244px' : configCache?.loginLogoMaxWidth || '',
     loginShowHeading: configCache?.loginShowHeading ?? true,
     loginShowSubtitle: configCache?.loginShowSubtitle ?? true,
     loginShowTotp: configCache?.loginShowTotp ?? true,
@@ -311,7 +312,7 @@ export function useConfig(): AppConfig {
     jmapServerAutoPickByDomain: configCache?.jmapServerAutoPickByDomain || false,
     embeddedMode: configCache?.embeddedMode || false,
     parentOrigin: configCache?.parentOrigin || '',
-    sourceCodeUrl: configCache?.sourceCodeUrl || '',
+    sourceCodeUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.source : configCache?.sourceCodeUrl || '',
     accessibilityStatementUrl: configCache?.accessibilityStatementUrl || '',
     accessibilityFeedbackUrl: configCache?.accessibilityFeedbackUrl || '',
     helpUrl: configCache?.helpUrl || '',

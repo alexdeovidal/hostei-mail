@@ -1,5 +1,7 @@
 "use client";
 
+import { HBOX_AI_BRANDING, hboxAiTagline } from "@/lib/hboxai-brand";
+import { useLocale } from "next-intl";
 import { LoginFrame } from "@/components/auth/login-frame";
 import { AlertCircle, Loader2, Play } from "@/components/icons";
 import { cn } from "@/lib/cn";
@@ -10,6 +12,7 @@ import type { LoginParts } from "./login-actions";
 
 /** Demo-only mode: only a large demo login button. */
 export function DemoLoginPage({ page, actions }: LoginParts) {
+  const locale = useLocale();
   const { appName, demoLoading, error, isLoading, loginLogoDarkUrl, loginLogoLightUrl, hasLogoSize, loginLogoStyle, resolvedTheme, shakeError, t } = page;
   const { handleDemoLogin } = actions;
   return (
@@ -24,11 +27,11 @@ export function DemoLoginPage({ page, actions }: LoginParts) {
             style={loginLogoStyle}
           />
         </div>
-        <h1 className={cn("text-3xl font-bold text-foreground tracking-tight", appName === "Hmail" && "sr-only")}>
+        <h1 className={cn("text-3xl font-bold text-foreground tracking-tight", (HBOX_AI_BRANDING || appName === "Hmail") && "sr-only")}>
           {appName}
         </h1>
         <p className="text-base text-muted-foreground mt-2 max-w-xs mx-auto leading-relaxed">
-          {t("demo_tagline")}
+          {HBOX_AI_BRANDING ? hboxAiTagline(locale) : t("demo_tagline")}
         </p>
       </div>
 

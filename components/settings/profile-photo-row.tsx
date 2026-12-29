@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import { SettingItem } from './settings-section';
 import { Button } from '@/components/ui/button';
 import { Avatar } from '@/components/ui/avatar';
@@ -29,7 +30,7 @@ export function ProfilePhotoRow({ accountId, name, email }: { accountId: string 
     finally { setBusy(false); }
   }
   return (
-    <SettingItem label={t('title')} description={t('description')}>
+    <SettingItem label={t('title')} description={HBOX_AI_BRANDING ? t('description').replace('Hmail', HBOX_AI_BRAND.name) : t('description')}>
       <div data-testid="hmail-profile-photo" className="flex flex-wrap items-center justify-start gap-2">
         <Avatar name={name} email={email} profileAccountId={accountId ?? undefined} disableFavicon size="lg" />
         <input data-testid="hmail-profile-input" ref={picker} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label={t('upload')}

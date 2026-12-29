@@ -142,6 +142,20 @@ describe('lite build helpers', () => {
     expect(manifest.icons[0].src).toBe('/mail/branding/Hostei_Icon_192.png');
   });
 
+  it('uses exact HBox AI assets, manifest and fallback rather than legacy Hmail in the HBox AI preset', () => {
+    const config = buildLiteConfig({ NEXT_PUBLIC_HBOXAI_BRANDING: '1', NEXT_PUBLIC_HOSTEI_VISUAL: '1', LITE_APP_NAME: 'Hmail' });
+    expect(config.appName).toBe('HBox AI');
+    expect(config.loginLogoLightUrl).toBe('/branding/hboxai/SVG/HBoxAI-Logo.svg');
+    expect(config.loginLogoDarkUrl).toBe('/branding/hboxai/SVG/HBoxAI-Logo-Escuro.svg');
+    expect(config.appLogoLightUrl).toBe('/branding/hboxai/SVG/HBoxAI-Icone.svg');
+    expect(config.faviconUrl).toBe('/branding/hboxai/Web/favicon.svg');
+    const manifest = buildManifest({appName: 'Hmail', hosteiVisual: true, hboxAI: true, basePath: '/mail'});
+    expect(manifest.name).toBe('HBox AI');
+    expect(manifest.short_name).toBe('HBox AI');
+    expect(manifest.icons[0].src).toBe('/mail/branding/hboxai/Web/icon-192.png');
+    expect(manifest.icons[2].src).toBe('/mail/branding/hboxai/Web/icon-maskable-512.png');
+  });
+
   it('hides the server field once a deployer fills in jmapServerUrl of the shipped config.json (#1087)', () => {
     const shipped = buildLiteConfig({});
     const edited = { ...shipped, jmapServerUrl: 'https://mail.example.com' };

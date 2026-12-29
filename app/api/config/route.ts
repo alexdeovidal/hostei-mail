@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { configManager } from '@/lib/admin/config-manager';
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
   const branded = <T,>(key: BrandingOverrideKey, fallback: T): T => brandedSetting(domainOverrides, key, fallback);
 
   const hmailBranding = process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1';
-  const appName = hmailBranding ? 'Hmail' :
+  const appName = HBOX_AI_BRANDING ? HBOX_AI_BRAND.name : hmailBranding ? 'Hmail' :
     branded<string>('appName', '') || process.env.NEXT_PUBLIC_APP_NAME || 'Webmail';
   // A host bound to one server (#2273) gets that server as its only one, the
   // global server and provider included: the others belong to someone else.
@@ -72,19 +73,19 @@ export async function GET(request: NextRequest) {
       stalwartFeaturesEnabled,
       stalwartJmapPassthroughEnabled,
       devMode: configManager.get<boolean>('devMode', false),
-      faviconUrl: branded<string>('faviconUrl', '/branding/Bulwark_Favicon.svg'),
-      appLogoLightUrl: hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoLightUrl', ''),
-      appLogoDarkUrl: hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoDarkUrl', ''),
-      loginLogoLightUrl: hmailBranding ? '/branding/Hmail_Wordmark_Light.svg' : branded<string>('loginLogoLightUrl', '/branding/Bulwark_Logo_Color.svg'),
-      loginLogoDarkUrl: hmailBranding ? '/branding/Hmail_Wordmark_Dark.svg' : branded<string>('loginLogoDarkUrl', '/branding/Bulwark_Logo_White.svg'),
+      faviconUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.favicon : branded<string>('faviconUrl', '/branding/Bulwark_Favicon.svg'),
+      appLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoLightUrl', ''),
+      appLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : hmailBranding ? '/branding/Hostei_Mark.svg' : branded<string>('appLogoDarkUrl', ''),
+      loginLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.light : hmailBranding ? '/branding/Hmail_Wordmark_Light.svg' : branded<string>('loginLogoLightUrl', '/branding/Bulwark_Logo_Color.svg'),
+      loginLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.dark : hmailBranding ? '/branding/Hmail_Wordmark_Dark.svg' : branded<string>('loginLogoDarkUrl', '/branding/Bulwark_Logo_White.svg'),
       loginCompanyName: branded<string>('loginCompanyName', ''),
       loginImprintUrl: branded<string>('loginImprintUrl', ''),
       loginPrivacyPolicyUrl: branded<string>('loginPrivacyPolicyUrl', ''),
       loginWebsiteUrl: branded<string>('loginWebsiteUrl', ''),
       loginUsernamePlaceholder: branded<string>('loginUsernamePlaceholder', ''),
       loginForgotPasswordUrl: httpUrlOrEmpty(branded<string>('loginForgotPasswordUrl', '')),
-      loginLogoMaxHeight: configManager.get<string>('loginLogoMaxHeight', ''),
-      loginLogoMaxWidth: configManager.get<string>('loginLogoMaxWidth', ''),
+      loginLogoMaxHeight: HBOX_AI_BRANDING ? '60px' : configManager.get<string>('loginLogoMaxHeight', ''),
+      loginLogoMaxWidth: HBOX_AI_BRANDING ? '244px' : configManager.get<string>('loginLogoMaxWidth', ''),
       loginShowHeading: configManager.get<boolean>('loginShowHeading', true),
       loginShowSubtitle: configManager.get<boolean>('loginShowSubtitle', true),
       loginShowTotp: configManager.get<boolean>('loginShowTotp', true),
@@ -103,7 +104,7 @@ export async function GET(request: NextRequest) {
       autoSsoEnabled: configManager.get<boolean>('autoSsoEnabled', false),
       embeddedMode: !!allowedFrameAncestors && allowedFrameAncestors !== "'none'",
       parentOrigin: configManager.get<string>('parentOrigin', ''),
-      sourceCodeUrl: httpUrlOrEmpty(configManager.get<string>('sourceCodeUrl', '')),
+      sourceCodeUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.source : httpUrlOrEmpty(configManager.get<string>('sourceCodeUrl', '')),
       // Accessibility and help links, per domain like the legal links.
       accessibilityStatementUrl: httpUrlOrEmpty(branded<string>('accessibilityStatementUrl', '')),
       accessibilityFeedbackUrl: httpOrMailtoOrEmpty(branded<string>('accessibilityFeedbackUrl', '')),

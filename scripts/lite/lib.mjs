@@ -233,11 +233,12 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
   const jmapServerUrl = (env.LITE_JMAP_SERVER_URL ?? "").trim().replace(/\/+$/, "");
   const stalwart = target === "stalwart";
   const customEndpointSet = (env.LITE_ALLOW_CUSTOM_ENDPOINT ?? "") !== "";
+  const hboxAI = env.NEXT_PUBLIC_HBOXAI_BRANDING === "1";
   return {
     _comment: stalwart
       ? "Bulwark Lite for Stalwart. Read-only inside the Application bundle: to change it, build your own zip (see LITE-README.md). An empty jmapServerUrl means the Stalwart server that serves this page."
       : "Bulwark Lite runtime configuration. Edit and re-upload; no rebuild needed. See LITE-README.md.",
-    appName: env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "Hmail" : (env.LITE_APP_NAME ?? "").trim() || "Bulwark Webmail",
+    appName: hboxAI ? "HBox AI" : env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "Hmail" : (env.LITE_APP_NAME ?? "").trim() || "Bulwark Webmail",
     jmapServerUrl,
     ...(stalwart || customEndpointSet
       ? { allowCustomJmapEndpoint: parseBool(env.LITE_ALLOW_CUSTOM_ENDPOINT, false, { name: "LITE_ALLOW_CUSTOM_ENDPOINT" }) }
@@ -247,7 +248,16 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
     // Written out so deployers find the switch (#903; lib/outgoing-hosts.ts).
     noThirdPartyTraffic: parseBool(env.LITE_NO_THIRD_PARTY_TRAFFIC, false, { name: "LITE_NO_THIRD_PARTY_TRAFFIC", unknown: true }),
     loginShowTotp: true,
-    ...(env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? {
+    ...(hboxAI ? {
+      appLogoLightUrl: "/branding/hboxai/SVG/HBoxAI-Icone.svg",
+      appLogoDarkUrl: "/branding/hboxai/SVG/HBoxAI-Icone.svg",
+      loginLogoLightUrl: "/branding/hboxai/SVG/HBoxAI-Logo.svg",
+      loginLogoDarkUrl: "/branding/hboxai/SVG/HBoxAI-Logo-Escuro.svg",
+      loginLogoMaxWidth: "244px",
+      loginLogoMaxHeight: "60px",
+      faviconUrl: "/branding/hboxai/Web/favicon.svg",
+      sourceCodeUrl: "https://github.com/alexdeovidal/hostei-mail/tree/hboxai-webmail-brand",
+    } : env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? {
       appLogoLightUrl: "/branding/Hostei_Mark.svg",
       appLogoDarkUrl: "/branding/Hostei_Mark.svg",
       loginLogoLightUrl: "/branding/Hmail_Wordmark_Light.svg",
@@ -327,19 +337,23 @@ export function buildLitePolicy() {
   };
 }
 
-export function buildManifest({ appName, basePath = "", hosteiVisual = false }) {
-  if (hosteiVisual) appName = "Hmail";
+export function buildManifest({ appName, basePath = "", hosteiVisual = false, hboxAI = false }) {
+  if (hboxAI) appName = "HBox AI"; else if (hosteiVisual) appName = "Hmail";
   const p = (path) => `${basePath}${path}`;
   return {
     name: appName,
     short_name: appName,
-    description: `${appName} - webmail for JMAP servers`,
+    description: hboxAI ? "The intelligent inbox." : `${appName} - webmail for JMAP servers`,
     start_url: p("/"),
     scope: p("/"),
     display: "standalone",
     background_color: "#ffffff",
-    theme_color: "#ffffff",
-    icons: [
+    theme_color: hboxAI ? "#081734" : "#ffffff",
+    icons: hboxAI ? [
+      { src: p("/branding/hboxai/Web/icon-192.png"), sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: p("/branding/hboxai/Web/icon-512.png"), sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: p("/branding/hboxai/Web/icon-maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ] : [
       { src: p(hosteiVisual ? "/branding/Hostei_Icon_192.png" : "/icon-192x192.png"), sizes: "192x192", type: "image/png" },
       { src: p(hosteiVisual ? "/branding/Hostei_Icon_512.png" : "/icon-512x512.png"), sizes: "512x512", type: "image/png" },
       { src: p(hosteiVisual ? "/branding/Hostei_Icon_192.png" : "/icon-maskable-light-192x192.png"), sizes: "192x192", type: "image/png", purpose: "maskable" },
@@ -1739,7 +1753,8 @@ export function buildStalwartAppManifest({ version }) {
 }
 
 /** manifest.json with relative URLs: they resolve against the manifest's own (mounted) URL. */
-export function buildStalwartManifest({ appName }) {
+export function buildStalwartManifest({ appName, hboxAI = false }) {
+  if (hboxAI) return { ...buildManifest({appName, hboxAI}), start_url: "./", scope: "./", icons: buildManifest({appName, hboxAI}).icons.map(icon => ({ ...icon, src: icon.src.replace(/^\//, "") })) };
   return {
     name: appName,
     short_name: appName,

@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { configManager } from '@/lib/admin/config-manager';
@@ -33,8 +34,8 @@ export async function GET(
   await configManager.ensureLoaded();
   const domainOverrides = hostBranding(req);
   const sources = configManager.getAllWithSources();
-  const bundledIcon = size === APPLE_TOUCH_SIZE ? '/apple-touch-icon.png' : `/icon-${size}x${size}.png`;
-  const iconUrl =
+  const bundledIcon = HBOX_AI_BRANDING ? (size === APPLE_TOUCH_SIZE ? HBOX_AI_BRAND.apple : size === 192 ? HBOX_AI_BRAND.icon192 : HBOX_AI_BRAND.icon512) : size === APPLE_TOUCH_SIZE ? '/apple-touch-icon.png' : `/icon-${size}x${size}.png`;
+  const iconUrl = HBOX_AI_BRANDING ? bundledIcon :
     domainOverrides.pwaIconUrl ||
     domainOverrides.faviconUrl ||
     (sources.pwaIconUrl?.source !== 'default' ? (sources.pwaIconUrl?.value as string) : '') ||

@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { configManager } from '@/lib/admin/config-manager';
@@ -71,8 +72,8 @@ export async function GET(req: NextRequest) {
 
   // Prefer the app logo for the matching background, then the other logo
   // variant, then the square app icon / favicon, then the bundled wordmark.
-  const bundledLogo = dark ? DEFAULT_LOGO_ON_DARK : DEFAULT_LOGO_ON_LIGHT;
-  const logoUrl =
+  const bundledLogo = HBOX_AI_BRANDING ? (dark ? HBOX_AI_BRAND.dark : HBOX_AI_BRAND.light) : dark ? DEFAULT_LOGO_ON_DARK : DEFAULT_LOGO_ON_LIGHT;
+  const logoUrl = HBOX_AI_BRANDING ? bundledLogo :
     (dark ? configured('appLogoDarkUrl') : configured('appLogoLightUrl')) ||
     (dark ? configured('appLogoLightUrl') : configured('appLogoDarkUrl')) ||
     (dark ? configured('loginLogoDarkUrl') : configured('loginLogoLightUrl')) ||

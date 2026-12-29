@@ -1,5 +1,7 @@
 "use client";
 
+import { HBOX_AI_BRANDING, hboxAiTagline } from "@/lib/hboxai-brand";
+import { useLocale } from "next-intl";
 import { Suspense } from "react";
 import { useTranslations } from "next-intl";
 import { LoginSkeleton } from "@/components/boot-skeleton/login-skeleton";
@@ -27,6 +29,7 @@ import { LoginSsoCard } from "./_page/login-sso-card";
 import { LoginPasswordForm } from "./_page/login-password-form";
 
 function LoginPageContent() {
+  const locale = useLocale();
   const page = useLoginPage();
   const { allowCustomJmapEndpoint, appName, autoSsoTriggered, configError, configLoading, customServerMode, demoMode, desktopTarget, devMode, hasLogoSize, hydrating, isAddAccountMode, isDesktopHandoff, isLoading, loginLogoDarkUrl, loginLogoLightUrl, loginLogoStyle, loginShowHeading, loginShowSubtitle, mobileState, oauthOnly, orgLinkOffered, passwordFallbackMode, pendingHandoff, resolvedTheme, router, serverUrl, setHandoffError, setPendingHandoff, setWebAppPending, t, tCommonP3, tP3, webAppPending } = page;
   if (configLoading || hydrating) {
@@ -134,7 +137,7 @@ function LoginPageContent() {
             />
           </div>
           {(loginShowHeading || isAddAccountMode) && (
-            <h1 className={cn("text-2xl font-semibold text-foreground tracking-tight", appName === "Hmail" && !isAddAccountMode && "sr-only")}>
+            <h1 className={cn("text-2xl font-semibold text-foreground tracking-tight", (HBOX_AI_BRANDING || appName === "Hmail") && !isAddAccountMode && "sr-only")}>
               {isAddAccountMode ? t("add_account_title") : brandedAppName || t("sign_in")}
             </h1>
           )}
@@ -142,7 +145,7 @@ function LoginPageContent() {
               subtitle would say it twice. */}
           {loginShowSubtitle && !isAddAccountMode && (brandedAppName || !loginShowHeading) && (
             <p className="text-sm text-muted-foreground mt-1.5">
-              {t("subtitle")}
+              {HBOX_AI_BRANDING ? hboxAiTagline(locale) : t("subtitle")}
             </p>
           )}
         </div>

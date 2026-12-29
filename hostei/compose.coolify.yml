@@ -22,16 +22,16 @@ services:
     expose:
       - "3000"
     environment:
-      APP_NAME: Hmail
-      APP_LOGO_LIGHT_URL: /branding/Hostei_Mark.svg
-      APP_LOGO_DARK_URL: /branding/Hostei_Mark.svg
-      LOGIN_LOGO_LIGHT_URL: /branding/Hmail_Wordmark_Light.svg
-      LOGIN_LOGO_DARK_URL: /branding/Hmail_Wordmark_Dark.svg
-      LOGIN_LOGO_MAX_WIDTH: 200px
+      APP_NAME: HBox AI
+      APP_LOGO_LIGHT_URL: /branding/hboxai/SVG/HBoxAI-Icone.svg
+      APP_LOGO_DARK_URL: /branding/hboxai/SVG/HBoxAI-Icone.svg
+      LOGIN_LOGO_LIGHT_URL: /branding/hboxai/SVG/HBoxAI-Logo.svg
+      LOGIN_LOGO_DARK_URL: /branding/hboxai/SVG/HBoxAI-Logo-Escuro.svg
+      LOGIN_LOGO_MAX_WIDTH: 244px
       LOGIN_LOGO_MAX_HEIGHT: 60px
-      FAVICON_URL: /branding/Hostei_Icon_64.png
-      PWA_ICON_URL: /branding/Hostei_Icon_512.png
-      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/hmail-branding
+      FAVICON_URL: /branding/hboxai/Web/favicon.svg
+      PWA_ICON_URL: /branding/hboxai/Web/icon-512.png
+      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/hboxai-webmail-brand
       JMAP_SERVER_URL: "${HOSTEI_JMAP_URL:?URL HTTPS exclusiva da instalação}"
       STALWART_FEATURES: "true"
       ALLOW_CUSTOM_JMAP_ENDPOINT: "false"

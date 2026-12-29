@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND, hboxAiTagline } from "@/lib/hboxai-brand";
 import type { Metadata, Viewport } from "next";
 import { getLocaleDirection } from "@/i18n/direction";
 import { Hanken_Grotesk } from "next/font/google";
@@ -118,6 +119,7 @@ async function requestOrigin(): Promise<URL | null> {
 
 /** App name, resolved exactly like app/manifest.ts so <head> and manifest agree. */
 async function brandedAppName(): Promise<string> {
+  if (HBOX_AI_BRANDING) return HBOX_AI_BRAND.name;
   if (process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1") return "Hmail";
   if (IS_LITE) return process.env.NEXT_PUBLIC_APP_NAME || "Webmail";
   return (
@@ -156,7 +158,7 @@ async function liteMetadata(): Promise<Metadata> {
   const t = await getTranslations({ locale: defaultLocale });
   return {
     title: appName,
-    description: t("meta_description"),
+    description: HBOX_AI_BRANDING ? hboxAiTagline(defaultLocale) : t("meta_description"),
     applicationName: appName,
     robots: { index: false, follow: false },
     manifest: withBasePath("/manifest.webmanifest"),
@@ -164,8 +166,8 @@ async function liteMetadata(): Promise<Metadata> {
       telephone: false,
     },
     icons: {
-      icon: withBasePath(process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_64.png" : "/branding/Bulwark_Favicon.svg"),
-      apple: withBasePath(process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_192.png" : "/apple-touch-icon.png"),
+      icon: withBasePath(HBOX_AI_BRANDING ? HBOX_AI_BRAND.favicon : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_64.png" : "/branding/Bulwark_Favicon.svg"),
+      apple: withBasePath(HBOX_AI_BRANDING ? HBOX_AI_BRAND.apple : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "/branding/Hostei_Icon_192.png" : "/apple-touch-icon.png"),
     },
   };
 }
@@ -177,7 +179,7 @@ export async function generateMetadata(): Promise<Metadata> {
   // /api/config, app/manifest.ts, and /api/pwa-icon already do. Resolve the
   // request host and prefer its override; fall back to the global
   // admin/env/default value when the host has no favicon override (#585).
-  const faviconUrl = await brandedValue("faviconUrl", "/branding/Bulwark_Favicon.svg");
+  const faviconUrl = HBOX_AI_BRANDING ? HBOX_AI_BRAND.favicon : await brandedValue("faviconUrl", "/branding/Bulwark_Favicon.svg");
   // Localize the <head> description to match the UI language; a hardcoded
   // English description is another signal that makes Chrome offer to
   // "translate this page". Resolve the locale from the request path, since this
@@ -189,7 +191,7 @@ export async function generateMetadata(): Promise<Metadata> {
   // An admin-configured description is branding and outranks the built-in
   // string; without one, use the localized default so the <head> matches the
   // UI language (same precedence as app/manifest.ts).
-  const description = (await brandedValue("appDescription", "")) || t("meta_description");
+  const description = HBOX_AI_BRANDING ? hboxAiTagline(locale) : (await brandedValue("appDescription", "")) || t("meta_description");
   const origin = await requestOrigin();
 
   return {
@@ -238,7 +240,7 @@ export async function generateMetadata(): Promise<Metadata> {
       // /apple-touch-icon.png, the Bulwark default, whatever the branding.
       // /api/pwa-icon/180 serves the branded icon for this host, or the
       // default when none is configured.
-      apple: withBasePath("/api/pwa-icon/180"),
+      apple: withBasePath(HBOX_AI_BRANDING ? HBOX_AI_BRAND.apple : "/api/pwa-icon/180"),
     },
   };
 }
@@ -304,7 +306,7 @@ export default async function RootLayout({
   const appName = await brandedAppName();
 
   return (
-    <html lang={locale} dir={getLocaleDirection(locale)} data-hostei-visual={process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "" : undefined} {...backdropAttrs} suppressHydrationWarning>
+    <html lang={locale} dir={getLocaleDirection(locale)} data-hboxai-branding={HBOX_AI_BRANDING ? "" : undefined} data-hostei-visual={process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "" : undefined} {...backdropAttrs} suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

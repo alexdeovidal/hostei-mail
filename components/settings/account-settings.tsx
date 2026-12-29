@@ -24,6 +24,7 @@ import { AccountArchiveSettings } from './account-archive-settings';
 import { SignOutRow } from './sign-out-row';
 import { YourNameRow } from './your-name-row';
 import { ProfilePhotoRow } from './profile-photo-row';
+import { HBoxAiRoadmapButton } from '@/components/layout/hboxai-roadmap-button';
 import { EmailAddressesSection } from './identity-settings';
 import { MultipleAccountsSection } from './layout-settings';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -125,6 +126,7 @@ export function AccountSettings() {
             Stalwart's principal description is an admin's field and isn't shown. */}
         <YourNameRow fallbackName={displayName} />
         <ProfilePhotoRow key={activeAccountId} accountId={activeAccountId} name={displayName} email={email ?? undefined} />
+        <HBoxAiRoadmapButton labelled />
 
         {/* Email Address */}
         <SettingItem label={t('email.label')}>

@@ -1,3 +1,4 @@
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from '@/lib/hboxai-brand';
 import type { ConfigData } from '@/hooks/use-config';
 import type { AdminSidebarApp, SettingsPolicy } from '@/lib/admin/types';
 import { DEFAULT_POLICY } from '@/lib/admin/types';
@@ -69,26 +70,26 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     : [];
 
   return {
-    appName: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : str(input.appName, '') || 'Webmail',
+    appName: HBOX_AI_BRANDING ? HBOX_AI_BRAND.name : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : str(input.appName, '') || 'Webmail',
     jmapServerUrl,
     oauthClientId: '',
     oauthIssuerUrl: '',
     oauthScopes: '',
     oauthResource: '',
     rememberMeEnabled: bool(input.rememberMeEnabled, true),
-    faviconUrl: str(input.faviconUrl, '') || '/branding/Bulwark_Favicon.svg',
-    appLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoLightUrl, ''),
-    appLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoDarkUrl, ''),
-    loginLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : str(input.loginLogoLightUrl, '') || '/branding/Bulwark_Logo_Color.svg',
-    loginLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : str(input.loginLogoDarkUrl, '') || '/branding/Bulwark_Logo_White.svg',
+    faviconUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.favicon : str(input.faviconUrl, '') || '/branding/Bulwark_Favicon.svg',
+    appLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoLightUrl, ''),
+    appLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.mark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoDarkUrl, ''),
+    loginLogoLightUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.light : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : str(input.loginLogoLightUrl, '') || '/branding/Bulwark_Logo_Color.svg',
+    loginLogoDarkUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.dark : process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : str(input.loginLogoDarkUrl, '') || '/branding/Bulwark_Logo_White.svg',
     loginCompanyName: str(input.loginCompanyName, ''),
     loginImprintUrl: str(input.loginImprintUrl, ''),
     loginPrivacyPolicyUrl: str(input.loginPrivacyPolicyUrl, ''),
     loginWebsiteUrl: str(input.loginWebsiteUrl, ''),
     loginUsernamePlaceholder: str(input.loginUsernamePlaceholder, ''),
     loginForgotPasswordUrl: httpUrlOrEmpty(input.loginForgotPasswordUrl),
-    loginLogoMaxHeight: str(input.loginLogoMaxHeight, ''),
-    loginLogoMaxWidth: str(input.loginLogoMaxWidth, ''),
+    loginLogoMaxHeight: HBOX_AI_BRANDING ? '60px' : str(input.loginLogoMaxHeight, ''),
+    loginLogoMaxWidth: HBOX_AI_BRANDING ? '244px' : str(input.loginLogoMaxWidth, ''),
     loginShowHeading: bool(input.loginShowHeading, true),
     loginShowSubtitle: bool(input.loginShowSubtitle, true),
     loginShowTotp: bool(input.loginShowTotp, true),
@@ -103,7 +104,7 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     jmapServerAutoPickByDomain: bool(input.jmapServerAutoPickByDomain, false),
     embeddedMode: bool(input.embeddedMode, false),
     parentOrigin: str(input.parentOrigin, ''),
-    sourceCodeUrl: httpUrlOrEmpty(input.sourceCodeUrl),
+    sourceCodeUrl: HBOX_AI_BRANDING ? HBOX_AI_BRAND.source : httpUrlOrEmpty(input.sourceCodeUrl),
     accessibilityStatementUrl: httpUrlOrEmpty(input.accessibilityStatementUrl),
     accessibilityFeedbackUrl: httpOrMailtoOrEmpty(input.accessibilityFeedbackUrl),
     helpUrl: httpUrlOrEmpty(input.helpUrl),

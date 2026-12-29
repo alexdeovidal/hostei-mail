@@ -25,6 +25,9 @@ ENV NEXT_PUBLIC_DEFAULT_LOCALE=$NEXT_PUBLIC_DEFAULT_LOCALE
 # Hostei visual preset; pass =0 for the upstream layout and palette.
 ARG NEXT_PUBLIC_HOSTEI_VISUAL=1
 ENV NEXT_PUBLIC_HOSTEI_VISUAL=$NEXT_PUBLIC_HOSTEI_VISUAL
+# Independent product identity; turn off to retain the previous Hmail preset.
+ARG NEXT_PUBLIC_HBOXAI_BRANDING=1
+ENV NEXT_PUBLIC_HBOXAI_BRANDING=$NEXT_PUBLIC_HBOXAI_BRANDING
 # Commit SHA shown in the About screen. .dockerignore excludes .git, so
 # `git rev-parse` inside the build can't find it - CI must pass it in.
 ARG GIT_COMMIT=unknown

@@ -20,6 +20,8 @@ import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAccountStore } from "@/stores/account-store";
 import { toUnicodeEmail } from "@/lib/idn";
+import { HBoxAiRoadmapButton } from "@/components/layout/hboxai-roadmap-button";
+import { HBOX_AI_BRANDING, HBOX_AI_BRAND } from "@/lib/hboxai-brand";
 import { useConfig } from "@/hooks/use-config";
 import { usePolicyStore } from "@/stores/policy-store";
 import { useResolvedSidebarApps } from "@/hooks/use-resolved-sidebar-apps";
@@ -263,7 +265,8 @@ export function MvTopBar({
           <PluginActions surface="top-bar-actions" context={TOP_BAR_CONTEXT} compact fold foldMenu buttonClassName={cn(cluster, "px-0")} iconClassName="w-5 h-5" />
           {pro.railFolded && (
             <>
-              <NotificationBell placement="below" className={cluster} />
+              <HBoxAiRoadmapButton />
+        <NotificationBell placement="below" className={cluster} />
               <AccountSwitcher variant="header" />
             </>
           )}
@@ -297,15 +300,15 @@ export function MvTopBar({
           className="flex items-center gap-2 pe-4 min-w-0"
           aria-label={accountAddress ? undefined : appName}
         >
-          {logoUrl ? <img src={logoUrl} alt="" className="w-8 h-8 object-contain" /> : null}
-          {appName === "Hmail" && logoUrl && accountAddress && (
+          {HBOX_AI_BRANDING ? <img src={withBasePath(resolvedTheme === "dark" ? HBOX_AI_BRAND.dark : HBOX_AI_BRAND.light)} alt={appName} className="h-7 w-[114px] max-w-full object-contain shrink-0" data-testid="hboxai-wordmark" /> : logoUrl ? <img src={logoUrl} alt="" className="w-8 h-8 object-contain" /> : null}
+          {!HBOX_AI_BRANDING && appName === "Hmail" && logoUrl && accountAddress && (
             <span aria-hidden="true" className="text-xl font-semibold text-primary">mail</span>
           )}
           {accountAddress ? (
             <span data-testid="mv-topbar-account" className="max-w-[14rem] text-base leading-none text-foreground truncate" dir="ltr" title={accountAddress}>{accountAddress}</span>
-          ) : (
+          ) : !HBOX_AI_BRANDING ? (
             <span className="text-[1.375rem] leading-none text-foreground truncate">{appName === "Hmail" && logoUrl ? "mail" : appName}</span>
-          )}
+          ) : null}
         </Link>
       </div>
 

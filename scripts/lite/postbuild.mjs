@@ -101,7 +101,7 @@ function staticFiles({ config, basePath, locales, defaultLocale, version, commit
     // The file form of /api/connector/capabilities - a static export has no
     // route handlers, and a connector probing this instance needs an answer.
     "connector.json": buildConnectorCapabilities({ appName: config.appName, basePath }),
-    "manifest.webmanifest": JSON.stringify(buildManifest({ appName: config.appName, basePath, hosteiVisual: config.faviconUrl === "/branding/Hostei_Icon_64.png" }), null, 2) + "\n",
+    "manifest.webmanifest": JSON.stringify(buildManifest({ appName: config.appName, basePath, hosteiVisual: config.faviconUrl === "/branding/Hostei_Icon_64.png", hboxAI: config.faviconUrl === "/branding/hboxai/Web/favicon.svg" }), null, 2) + "\n",
     "index.html": buildRootRedirect({ basePath, locales, defaultLocale }),
     // Replaces Next's default not-found page: only this shim replays deep links
     // on hosts without rewrite rules (see buildNotFoundShim).
@@ -131,7 +131,7 @@ function stalwartFiles({ outDir, config, locales, defaultLocale, version, commit
     "index.html": buildStalwartEntry({ locales, shells, defaultLocale, buildId, appName: config.appName, policy: stalwartPolicy(config) }),
     "config.json": JSON.stringify(config, null, 2) + "\n",
     "policy.json": JSON.stringify(buildLitePolicy(), null, 2) + "\n",
-    "manifest.json": JSON.stringify(buildStalwartManifest({ appName: config.appName }), null, 2) + "\n",
+    "manifest.json": JSON.stringify(buildStalwartManifest({ appName: config.appName, hboxAI: config.faviconUrl === "/branding/hboxai/Web/favicon.svg" }), null, 2) + "\n",
     "stalwart-app.json": JSON.stringify(buildStalwartAppManifest({ version }), null, 2) + "\n",
     "LITE-README.md": buildStalwartReadme({ version, commit, locales, buildId, demoMode: config.demoMode }),
   };

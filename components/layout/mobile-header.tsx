@@ -1,5 +1,6 @@
 "use client";
 
+import { HBoxAiRoadmapButton } from "@/components/layout/hboxai-roadmap-button";
 import type { ReactNode } from "react";
 import { Menu, Search, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -132,6 +133,7 @@ export function MobileHeader({
 
       {/* Right actions */}
       <div className="flex items-center gap-1 flex-shrink-0">
+        <HBoxAiRoadmapButton compact />
         <PhoneHeaderMenu menuItems={menuItems} />
 
         {/* Which account you are reading is otherwise only visible after

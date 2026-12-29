@@ -22,7 +22,7 @@ class Test(unittest.TestCase):
   b=b"".join(self.app(e,lambda status,headers:out.append((status,dict(headers)))))
   return out[0][0],out[0][1],b
  def test_owner(self):
-  st,h,b=self.call(self.token());self.assertEqual(st,"200 OK");self.assertIn(b"Hmail Admin",b);self.assertEqual(h["Cache-Control"],"no-store")
+  st,h,b=self.call(self.token());self.assertEqual(st,"200 OK");self.assertIn(b"HBox AI Admin",b);self.assertIn(b"HBox AI",b);self.assertIn(b"data:image/svg+xml;base64,",b);self.assertEqual(h["Cache-Control"],"no-store");self.assertIn("default-src 'none'",h["Content-Security-Policy"]);self.assertIn("img-src data:",h["Content-Security-Policy"]);self.assertNotIn("https:",h["Content-Security-Policy"])
   self.assertNotIn(b"fixture",b)
  def test_denial(self):
   for token in (None,"bogus",self.token(email="other@example.invalid"),self.token(aud=["b"*64]),self.token(iss="https://other.cloudflareaccess.com"),self.token(sub=""),self.token(type="org"),self.token(exp=1)):

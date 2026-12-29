@@ -1,0 +1,7 @@
+# HBox AI Admin — identidade candidata
+
+Base exata do admin privado: 4fd536942ab28c977d08f108bc08bb146e14dc06. Marca HBox AI e slogan A caixa de entrada inteligente. SVG escuro oficial hash c4b8af35d7e486ba40bbbea65de25599dca4c8f19143cd0f9f2682d7c31fc07d e favicon oficial fe4a3c53f9a0c23d6de1ad950f7920e9e3e69277b9c29f78cfe5c4b680ef9616, do pacote enviado pelo proprietário, SHA256 5ac2694c66b83eb2ada196b9f75cb6b1951a5e57a4002175e9defbf75234db3e. Paleta #081734, #0D4CE6, #058FFD, #00BFB5.
+
+Apenas aparência/read-only: canário administrativo e fixture sintética usam a identidade exata. HOST admin.hmail.hostei.com.br, autenticação Access JWT/MFA, audience, issuer, subject/owner binding, segregação tenant, projeção, GET/HEAD, no-store e proibição de writes preservados. A única mudança na CSP do canário é img-src data: para favicon incorporado; nada de URL externa, scripts, novas rotas ou autorização. Mock mantém cookie e ORIGIN anteriores para não alterar regras de segurança. Sem leitura real de email ou emissão de credencial. Nenhuma mudança de domínio/DNS/deploy. Futuro HBox AI Admin pode exibir controles de opt-in por tenant somente após projeto/segurança próprios, sem backend IA nesta versão.
+
+Os testes HTTP/MFA/CSRF/roles/tenant e canário devem passar na CI e as capturas desktop/mobile são somente fictícias; a imagem canário será exportada com ID/hash para inspeção e scan antes de qualquer implantação. Rollback: imagem anterior exata, parâmetros e volume/projeção inalterados; não mexer no Stalwart ou na interface privada durante migração.

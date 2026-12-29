@@ -3,7 +3,9 @@ FROM ${PY_RUNTIME}
 WORKDIR /app
 COPY hostei/production/hmail-admin-requirements.txt /app/requirements.txt
 RUN apk upgrade --no-cache && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt && adduser -D -H -u 2000 hmail
-COPY hostei/production/hmail_admin_canary.py /app/
+COPY hostei/production/hmail_admin_canary.py hostei/production/hboxai_admin_brand.py /app/
+COPY public/branding/hboxai/SVG/HBoxAI-Logo-Escuro.svg /app/brand/SVG/HBoxAI-Logo-Escuro.svg
+COPY public/branding/hboxai/Web/favicon.svg /app/brand/Web/favicon.svg
 USER 2000:2000
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 EXPOSE 8080

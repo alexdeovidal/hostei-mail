@@ -1,4 +1,4 @@
-"""Hmail Admin PT-BR control-plane fixture, not a production service.
+"""HBox AI Admin PT-BR control-plane fixture, not a production service.
 Offline synthetic provider and OIDC/MFA session boundary; no real mail, B2,
 SSH, DNS, keys, passwords, APIs or administrative bearer tokens.
 """
@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from provisioning_pool_mock import GateError, need
 from native_admin_directory_mock import NativeRouteGate
+from hboxai_admin_brand import logo_dark, favicon_link
 
 ORIGIN="https://admin.hmail-fixture.invalid"
 ROLE_ACTIONS={
@@ -32,10 +33,7 @@ DOMAIN=re.compile(r"[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?\.invalid")
 OPAQUE=re.compile(r"[0-9a-f]{32}")
 
 def brand_mark():
-    raw=(Path(__file__).resolve().parents[2]/'public/branding/Hostei_Mark.svg').read_bytes()
-    # Original transparent official icon approved for Hmail; exact Git blob.
-    need(hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='3c0535fe112ebac352d10bc1bdc6f8ebc9b0f9a3','branding_pin')
-    return raw.decode('utf-8')
+    return logo_dark()
 
 def esc(v):return html.escape(str(v),quote=True)
 def uid():return uuid.uuid4().hex
@@ -96,7 +94,7 @@ class AdminFixture:
         start(status,base+(headers or []));return [body.encode("utf-8")]
     def __call__(self,environ,start):
         s=self._session(environ)
-        if not s:return self._respond(start,"401 Unauthorized","<h1>Hmail Admin</h1><p>Acesso restrito. Sessão administrativa com MFA obrigatória.</p>")
+        if not s:return self._respond(start,"401 Unauthorized","<h1>HBox AI Admin</h1><p>Acesso restrito. Sessão administrativa com MFA obrigatória.</p>")
         path=environ.get("PATH_INFO","");method=environ.get("REQUEST_METHOD","")
         if method=="GET" and path=="/":
             return self._respond(start,"200 OK",self.render(s))
@@ -211,9 +209,9 @@ class AdminFixture:
                 return str(p["queue_depth"])+" fila · "+str(p["auth_failures_5m"])+" falhas auth/5min"
             telemetry_rows.append("<tr><td>"+esc(cs[tid]["domain"])+"</td>"+"".join("<td>"+esc(summarize(k))+"</td>" for k in ("vps","stalwart","storage","backup"))+"</tr>")
         add=self.form(s,"nova_empresa",'<label>Empresa <input name="name" maxlength="70" required placeholder="Empresa Demo"></label><label>Domínio de teste <input name="domain" required placeholder="empresa.invalid"></label><label>Estimativa GB <input name="estimated_gb" type="number" min="1" max="2000" required></label>')
-        return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hmail Admin</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#182738;font:15px system-ui,sans-serif}header{background:#006B9E;color:white;padding:24px 5%;display:flex;justify-content:space-between;align-items:center}header strong{font-size:27px}header span{font-size:13px;color:#e4f5ff}.brand{display:flex;align-items:center;gap:12px}.brand svg{width:42px;height:40px;flex:none}main{max-width:1440px;margin:auto;padding:24px 5%}.demo{background:#fff6df;color:#8a5b08;border:1px solid #f2d79b;padding:12px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0}.metric,.section{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px}.metric>*{display:block}.metric strong{font-size:31px;color:#006B9E;margin:6px 0}.metric span{color:#64748b}.section{margin-bottom:18px;overflow-x:auto}.section h2{margin:0 0 15px;font-size:20px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{color:#536981;background:#eef4fa;padding:10px}td{border-bottom:1px solid #e5ebf1;padding:12px;vertical-align:top}.badge{padding:4px 8px;border-radius:20px;white-space:nowrap;display:inline-block;font-size:12px}.ok{background:#dcfce7;color:#166534}.warn{background:#fef3c7;color:#854d0e}form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0}label{display:block;font-size:13px}input{display:block;padding:9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px}button{background:#006B9E;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer}summary{color:#006B9E;cursor:pointer}footer{color:#64748b;font-size:13px} @media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:14px}table{min-width:760px}}
-</style></head><body><header><div class='brand'>"""+brand_mark()+"""<div><strong>Hmail Admin</strong><br><span>Central de gestão corporativa · separada do webmail</span></div></div><span>Perfil: """+esc(s.role)+""" · MFA simulado</span></header><main>
+        return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HBox AI Admin</title>"""+favicon_link()+"""<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#081734;font:15px system-ui,sans-serif}header{background:#081734;color:white;padding:24px 5%;display:flex;justify-content:space-between;align-items:center}header strong{font-size:27px}header span{font-size:13px;color:#e7f6ff}.brand{display:flex;align-items:center;gap:12px}.brand svg{width:164px;height:auto;max-width:42vw;flex:none}.brand-label{line-height:1.3}.brand-label strong{font-size:18px}.brand-label span{display:block}main{max-width:1440px;margin:auto;padding:24px 5%}.demo{background:#fff6df;color:#8a5b08;border:1px solid #f2d79b;padding:12px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0}.metric,.section{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px}.metric>*{display:block}.metric strong{font-size:31px;color:#0D4CE6;margin:6px 0}.metric span{color:#64748b}.section{margin-bottom:18px;overflow-x:auto}.section h2{margin:0 0 15px;font-size:20px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{color:#536981;background:#eef4fa;padding:10px}td{border-bottom:1px solid #e5ebf1;padding:12px;vertical-align:top}.badge{padding:4px 8px;border-radius:20px;white-space:nowrap;display:inline-block;font-size:12px}.ok{background:#dcfce7;color:#166534}.warn{background:#fef3c7;color:#854d0e}form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0}label{display:block;font-size:13px}input{display:block;padding:9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px}button{background:#0D4CE6;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer}summary{color:#0D4CE6;cursor:pointer}footer{color:#64748b;font-size:13px} @media(max-width:800px){header{padding:16px;gap:8px;flex-wrap:wrap}.brand{gap:8px}.brand svg{width:126px}.brand-label strong{font-size:16px}.grid{grid-template-columns:repeat(2,1fr)}main{padding:14px}table{min-width:760px}}
+</style></head><body><header><div class='brand'>"""+brand_mark()+"""<div class="brand-label"><strong>Admin</strong><span>A caixa de entrada inteligente.</span><span>Gestão corporativa · separada do webmail</span></div></div><span>Perfil: """+esc(s.role)+""" · MFA simulado</span></header><main>
 <div class="demo"><strong>DEMONSTRAÇÃO ISOLADA</strong> · Dados fictícios; nenhum acesso a mensagens, credenciais, VPS, DNS ou Backblaze real. As ações apenas registram solicitações.</div>
 <div class="grid">"""+"".join(cards)+"""</div>
 <div class="section"><h2>Empresas e domínios</h2>"""+add+"""<table><thead><tr><th>Empresa</th><th>Onboarding</th><th>VPS</th><th>Usuários · quota</th><th>Backup · restore</th><th>Segurança</th><th>Ações</th></tr></thead><tbody>"""+"".join(table)+"""</tbody></table></div>
@@ -221,4 +219,4 @@ class AdminFixture:
 <div class="section"><h2>Saúde por VPS e empresa</h2><p>Telemetria """+("fictícia atual" if telemetry_rows else "ainda não conectada")+""" · somente métricas agregadas. Sem dados não significa sem problema.</p><table><thead><tr><th>Empresa</th><th>VPS</th><th>Motor de e-mail</th><th>Armazenamento</th><th>Backup</th></tr></thead><tbody>"""+"".join(telemetry_rows)+"""</tbody></table></div>
 <div class="section"><h2>Armazenamento e recuperação</h2><p>Slots elegíveis: """+esc(report["eligible_free"])+""". Reposição: """+("necessária" if report["replenish_before_exhausted"] else "capacidade disponível")+""". Retenção pretendida: COMPLIANCE 30 dias; simulação sem B2 real.</p><p>O estado CUTOVER_READY não altera DNS. Restauração e delta precisam de prova independente.</p></div>
 <div class="section"><h2>Solicitações auditadas</h2><table><thead><tr><th>Ação</th><th>Estado</th><th>Revisão separada</th></tr></thead><tbody>"""+"".join(queue)+"""</tbody></table><p>Eventos de auditoria: """+esc(len(self.audit))+""".</p></div>
-<footer>Hmail Admin · protótipo seguro offline · não implantado. Alterações externas desabilitadas.</footer></main></body></html>"""
+<footer>HBox AI Admin · protótipo seguro offline · não implantado. Alterações externas desabilitadas.</footer></main></body></html>"""

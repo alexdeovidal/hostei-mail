@@ -52,7 +52,7 @@ class HTTPTests(unittest.TestCase):
         for flag in ("__Host-hmail-fixture","Secure","HttpOnly","SameSite=Strict","Path=/"):
             self.assertIn(flag,cookie)
         st,h,b=self.http("GET",token=tok);self.assertEqual(st,200)
-        for text in ("Hmail Admin","Empresas e domínios","Segurança, abuso e reputação","Armazenamento e recuperação",
+        for text in ("HBox AI Admin","Empresas e domínios","Segurança, abuso e reputação","Armazenamento e recuperação",
                     "Solicitações auditadas","DEMONSTRAÇÃO ISOLADA","Cadastrar empresa","Slots livres","Quota"):
             self.assertIn(text.lower(),b.lower())
         self.assertIn("frame-ancestors 'none'",h["Content-Security-Policy"]);self.assertEqual(h["Cache-Control"],"no-store")

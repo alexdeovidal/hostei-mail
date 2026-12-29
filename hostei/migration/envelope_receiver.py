@@ -101,7 +101,8 @@ class LocalJmap:
         s=json.loads(self.request("GET","/jmap/session"))
         self.aid=s["primaryAccounts"][CAP[1]]
         require(self.aid in cfg["accounts"] and set(s["accounts"])=={self.aid})
-        self.upload_path="/jmap/upload/"+self.aid
+        u=urllib.parse.urlsplit(s["uploadUrl"].replace("{accountId}",self.aid));require(u.path.rstrip("/")=="/jmap/upload/"+self.aid and not u.query);self.upload_path=u.path
+        self.download_template=s["downloadUrl"]
         self.max_upload=s["capabilities"][CAP[0]]["maxSizeUpload"]
     def request(self,method,path,body=None,typ=None,digest=False):
         c=http.client.HTTPConnection(self.cfg["backend_ip"],self.cfg["backend_port"],timeout=90)
@@ -129,4 +130,6 @@ class LocalJmap:
         return json.loads(self.request("POST",self.upload_path,data,"message/rfc822"))
     def digest(self,blob):
         require(re.fullmatch(ID,blob))
-        return self.request("GET","/jmap/download/"+self.aid+"/"+blob+"/message.eml?type=message%2Frfc822",digest=True)
+        url=self.download_template.replace("{accountId}",self.aid).replace("{blobId}",blob).replace("{name}","message.eml").replace("{type}","message%2Frfc822")
+        p=urllib.parse.urlsplit(url);require(p.path=="/jmap/download/"+self.aid+"/"+blob+"/message.eml" and p.query in ("","type=message%2Frfc822","accept=message%2Frfc822"))
+        return self.request("GET",p.path+("?" + p.query if p.query else ""),digest=True)

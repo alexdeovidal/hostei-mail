@@ -75,9 +75,14 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None):
                 else:
                     progress=p.submit(l.advance_empty,plan).result() or progress
             require(reserved_count+count<=policy["max_messages"] and reserved_bytes+total<=policy["max_bytes"] and reserved_bytes<=2*30*MIB,"global reservation cap")
+            if wave==0 and len(plans)!=2:
+                # Do not silently waive the two-account pilot or raise its byte
+                # limit when the next candidate is too large. Keep all new
+                # selected IDs unreserved. Operator chooses a different lane.
+                if progress:continue
+                status="PILOT_NO_TWO_CANDIDATES";break
             if not plans:
                 if progress:continue
-                if wave==0:wave=1;continue
                 status="INDEX_END_OR_BUDGET";break
             require(clock()+policy["send_margin"]<work_end,"deadline crossed during preflight")
             pending=[(k,plan,pools[k].submit(lanes[k].send,plan)) for k,plan in plans]

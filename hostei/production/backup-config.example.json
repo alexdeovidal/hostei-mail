@@ -17,7 +17,7 @@
   },
   "image_ids": {
     "motor": "sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae",
-    "webmail": "sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
+    "webmail": "sha256:8a28de87b1104ca6f95a86f9449ac49bcd0c0c04ef6f8e59bfb047103d370843"
   },
   "motor_container": "",
   "webmail_container": "",

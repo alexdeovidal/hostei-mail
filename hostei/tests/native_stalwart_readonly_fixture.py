@@ -65,7 +65,10 @@ def main():
     req=transport(source,"Bearer "+secret,fixture=True,fixture_host=host)
     adapter=CountAdapter(req,"install-target","tenant-target",target)
     out=adapter.accounts("install-target","tenant-target")
-    assert out["account_objects"]==4 and out["account_usage_bytes"] is None and out["quota_bytes"] is None,"fixture_count"
+    expected_target=sum(x.get("domainId")==target for x in accounts)
+    expected_other=sum(x.get("domainId")==other for x in accounts)
+    print("Fixture domain aggregate observed",out["account_objects"],"expected",expected_target,"other",expected_other,flush=True)
+    assert expected_target>=4 and expected_other==2 and out["account_objects"]==expected_target and out["account_usage_bytes"] is None and out["quota_bytes"] is None,"fixture_count"
     try:adapter.accounts("install-target","tenant-other")
     except AdapterGate as e:assert str(e)=="tenant_scope"
     else:raise AssertionError("adapter scope bypass")
@@ -73,7 +76,7 @@ def main():
     # can query the other synthetic domain. This is evidence of limitation,
     # not a capability to expose. Never export this bearer credential.
     method,raw=req("x:Account/query",{"filter":{"domainId":other},"limit":1,"calculateTotal":True})
-    assert method=="x:Account/query" and raw["total"]==2,"community_native_scope_characterization"
+    assert method=="x:Account/query" and raw["total"]==expected_other,"community_native_scope_characterization"
     deny(req,"x:Account/get",{"ids":[alice],"properties":["credentials"]})
     deny(req,"x:Domain/query",{"filter":{},"limit":1,"calculateTotal":True})
     deny(req,"x:QueuedMessage/query",{"filter":{},"limit":1,"calculateTotal":True})
@@ -84,6 +87,6 @@ def main():
     deny(req,"x:ApiKey/set",{"accountId":alice,"create":{"forbidden":{"description":"fixture-denied"}}})
     assert adapter.accounts("install-target","tenant-target")==out
     assert f.ready("alice@example.org","test-pass-123"),"original_auth_preserved"
-    print("STALWART_READONLY_PASS: exact role, bearer Replace query-only; 4 accounts in configured domain; cross-tenant adapter denied; native Community raw key domain-broad; Gets/mail/admin/credential changes denied",flush=True)
+    print("STALWART_READONLY_PASS: exact role, bearer Replace query-only; configured zone count matches exact synthetic inventory; cross-tenant adapter denied; native Community raw key domain-broad; Gets/mail/admin/credential changes denied",flush=True)
 
 if __name__=="__main__":main()

@@ -77,3 +77,25 @@ A documentação oficial do [Stalwart](https://www.stalw.art/docs/auth/authentic
 Na homologação com a imagem candidata do motor (Stalwart 1.3.2, CLI 1.0.14), a API documentada aceitou verificadores fictícios MD5-CRYPT e SHA512-CRYPT. Os dois ensaios foram feitos exclusivamente na restauração isolada com contas artificiais e senha aleatória: JMAP retornou 200 com o usuário esperado para a credencial correta e 401 para uma tentativa aleatória incorreta. A produção permaneceu ativa e os contêineres de restauração foram parados após o ensaio. Isso comprova a compatibilidade do formato, não o login de uma conta real.
 
 Na operação real, o administrador decide entre preservar a senha, se compatível, ou definir uma nova pelo fluxo de autenticação seguro. Faça transferência estritamente vinculada à conta e ao destino autorizado, protegida por criptografia com identidade de destino verificada e sem intermediários desnecessários. Não imprima ou envie o verificador, a senha, chaves privadas, cápsulas de credenciais ou dados reais em chat, Git e logs. Não crie uma credencial administrativa abrangente para migrar uma única conta. O operador deve realizar a etapa final de credencial, e a validação posterior deve conferir somente metadados necessários, login do próprio usuário e integridade do conteúdo. Preserve a origem e o MX até completar os testes e confirmar o corte.
+
+## CORS restrito ao webmail autorizado
+
+Quando o webmail e o endpoint JMAP usam hosts diferentes, o navegador exige preflight CORS válido. Não habilite a política permissiva global do motor. Use middleware [Headers do Traefik](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/headers/) exclusivamente no router JMAP e discovery, com o endereço HTTPS **exato** do webmail da instalação, sem wildcard.
+
+```yaml
+http:
+  middlewares:
+    hostei-webmail-cors:
+      headers:
+        accessControlAllowOriginList:
+          - https://webmail.example.com
+        accessControlAllowMethods: [GET, HEAD, POST, OPTIONS]
+        accessControlAllowHeaders: [Authorization, Content-Type, Accept, X-Requested-With, Cache-Control, Pragma, X-JMAP-Request-Id, If-None-Match, Range]
+        accessControlAllowCredentials: true
+        accessControlMaxAge: 300
+        addVaryHeader: true
+```
+
+Anexe apenas ao router com host de correio **e** caminhos `/.well-known/jmap`, `/jmap`, `/jmap/`. Não abra administração ou outras rotas. Não use configuração candidata sem conferir o hostname e as regras já aprovadas. Preserve uma cópia do YAML anterior fora do diretório observado e faça substituição atômica sem reiniciar o proxy.
+
+Em homologação real, antes da correção OPTIONS de sessão e API devolviam 204 sem ACAO. Após ajuste, discovery, sessão e API retornaram 200 no preflight para a origem autorizada, com ACAO exato; origens não autorizadas não receberam ACAO. GET de discovery 307 e sessão 200 preservaram ACAO e Vary: Origin, administração e /api continuaram indisponíveis externamente, HTTPS webmail permaneceu 200 com certificado válido e contêineres ativos. Isso valida o caminho CORS, não substitui o teste do login e da entrega de correio.

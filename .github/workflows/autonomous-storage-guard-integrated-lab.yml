@@ -1,7 +1,13 @@
-name: Autonomous storage guard exact synthetic integration
+name: Autonomous storage guard exact synthetic candidate
 on:
   push:
     branches: [hostei-autonomous-storage-guard-lab]
+    paths:
+      - 'hostei/migration/**'
+      - '.github/workflows/autonomous-storage-guard-integrated-lab.yml'
+concurrency:
+  group: autonomous-storage-guard-exact
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -28,6 +34,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: 18101322540
@@ -61,7 +69,7 @@ jobs:
       - name: Verify unchanged transfer primitives (modified gateway and receiver requalified below)
         run: |
           set -euo pipefail
-          for p in gateway_memory.py:e421b133fd9becd5d8c202bb7f060369800c353c local_imap_append.py:ccb9d16a2f366c4286de3d56fc0f2d2f7ec80ac0 envelope_sender.py:3ea48c03c7f71bdd0af67de3ce57a7112741fe29 receipt_v2.py:ba7d01039e73c3aa736f0c6a6d260f209a7ff049 source_stream_contract.py:f48b73be0b99a95dd7ef0766aa3f0ef109650e66 indexed_jmap_runner.py:396ec35ca18b390f44c6467e5866ea7778b480c2 pinned_https_jmap.py:3b1869035961cd5df83763c599e3584931fdf2dc window_job.py:9278e6ff1dfe2639877d29b5d89f3dfde6cb4060; do
+          for p in gateway_memory.py:e421b133fd9becd5d8c202bb7f060369800c353c local_imap_append.py:ccb9d16a2f366c4286de3d56fc0f2d2f7ec80ac0 envelope_sender.py:3ea48c03c7f71bdd0af67de3ce57a7112741fe29 receipt_v2.py:ba7d01039e73c3aa736f0c6a6d260f209a7ff049 source_stream_contract.py:f48b73be0b99a95dd7ef0766aa3f0ef109650e66 indexed_jmap_runner.py:396ec35ca18b390f44c6467e5866ea7778b480c2 pinned_https_jmap.py:3b1869035961cd5df83763c599e3584931fdf2dc window_job.py:9278e6ff1dfe2639877d29b5d89f3dfde6cb4060 autonomous_manifest_lab.py:773a5e05a6b941f590498631f45735d67a10b293; do
             f=${p%:*}; h=${p#*:}
             test "$(git hash-object "hostei/migration/$f")" = "$h"
             echo STRESS_BYTE_IDENTICAL "$f" "$h"
@@ -163,7 +171,7 @@ jobs:
           python3 -m py_compile hostei/migration/{dual_window_scheduler,dual_window_scheduler_ci,window_root_adapter,throughput_fixture}.py
           python3 -m py_compile hostei/migration/{gateway_memory,cgroup_stress_probe,s3_delay_fixture,test_gateway_memory}.py
           python3 -m py_compile hostei/migration/{integrated_stop_fixture,request_window_stop,test_stop_marker,pending_uid_proof,test_pending_uid_proof,folder_fidelity_plan,test_folder_fidelity_plan}.py
-          python3 -m py_compile hostei/migration/{window_health,automated_window,test_automated_window,autonomous_storage_guard,storage_monitor_fixture,test_autonomous_storage_guard}.py
+          python3 -m py_compile hostei/migration/{window_health,automated_window,test_automated_window,autonomous_storage_guard,storage_monitor_fixture,test_autonomous_storage_guard,storage_policy,storage_policy_fixture,revoke_timer_fixture,autonomous_manifest_lab}.py
           (cd hostei/migration; python3 -m unittest -v test_gateway_memory.py test_stop_marker.py test_pending_uid_proof.py test_folder_fidelity_plan.py test_automated_window.py test_autonomous_storage_guard.py)
           python3 hostei/migration/dual_window_scheduler_ci.py
           python3 hostei/migration/receipt_v2.py

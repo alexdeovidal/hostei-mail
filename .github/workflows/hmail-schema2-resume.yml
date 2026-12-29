@@ -1,0 +1,16 @@
+name: Hmail schema2 durable resume synthetic
+on:
+  push:
+    branches: [hmail-backup-schema2-resume]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Syntax gates
+        run: python3 -m py_compile hostei/production/backup_schema2_prototype.py hostei/production/schema2_resume_journal.py hostei/production/test_schema2_resume_journal.py
+      - name: Synthetic resume tests plus original schema2 fixture
+        run: python3 hostei/production/test_schema2_resume_journal.py

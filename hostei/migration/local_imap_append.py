@@ -92,6 +92,13 @@ def created(client,before,n):
     result=client.call("Email/changes",{"sinceState":before,"maxChanges":max(16,n*2)})
     require(not result.get("hasMoreChanges") and not result.get("destroyed") and len(result["created"])==n and len(set(result["created"]))==n)
     return result["created"]
+def fixture_workers(cfg):
+    # Experimental tuning ONLY for synthetic container; production stays four.
+    import os
+    if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
+        value=int(os.getenv("HOSTEI_FIXTURE_WORKERS","4"))
+        require(value in (4,8));return value
+    return 4
 def match_created(client,entries,ids):
     # Create a multiset of exact wire hash, semantic metadata, and distinct ID.
     # Identical MIME copies remain distinct; select deterministic IDs only within
@@ -105,7 +112,7 @@ def match_created(client,entries,ids):
     # Each digest streams independently, with no shared HTTP socket or MIME buffer.
     from concurrent.futures import ThreadPoolExecutor
     rows=result["list"]
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=fixture_workers(client.cfg)) as pool:
         for row,(n,h) in zip(rows,pool.map(lambda row:client.digest(row["blobId"]),rows)):
             require(n==row["size"])
             require(len(row["mailboxIds"])==1 and all(row["mailboxIds"].values()))

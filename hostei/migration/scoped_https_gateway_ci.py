@@ -63,7 +63,7 @@ def main():
     admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=alice.api
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     memory_probe=None
-    monitor=None;monitor_root=None
+    monitor=None;monitor_root=None;timer_unit=None
     guarded=os.getenv("HOSTEI_STORAGE_GUARD_FIXTURE","")
     check(guarded in ("","ambiguous","stale"),"synthetic storage case")
     try:
@@ -103,10 +103,21 @@ def main():
                 from autonomous_storage_guard import read_status
                 first=read_status(storage_dir);check(first["ok"],"initial synthetic storage scan")
                 baseline=first["versions"]+first["deleteMarkers"]
-                (p/"storage-policy.json").write_text(json.dumps(dict(windowId=window_id,deadlineNs=deadline_ns,baseline=baseline,maxRecords=1280)))
-                storage_args=["-e","HOSTEI_STORAGE_GUARD_LAB=true","-v",str(storage_dir)+":/run/migration-storage:ro",
-                              "-v",str(pathlib.Path(__file__).with_name("autonomous_storage_guard.py").resolve())+":/autonomous_storage_guard.py:ro"]
+                from storage_policy import config_digest
+                from storage_policy_fixture import install_policy,activation_probes
+                policy_dir=monitor_root/"policy"
+                (p/"storage-policy.json").write_text(json.dumps(dict(windowId=window_id,deadlineNs=deadline_ns,baseline=baseline,maxRecords=1280,
+                                                                     configSha256=config_digest(json.loads((p/"config.json").read_text())))))
+                install_policy(policy_dir,p/"storage-policy.json")
+                activation_probes(p,policy_dir,storage_dir,monitor_root,image)
+                # The actual exact gateway uses the explicit candidate mode,
+                # not a weaker synthetic loader.
+                storage_args=["-e","HOSTEI_STORAGE_GUARD=true","-v",str(storage_dir)+":/run/migration-storage:ro",
+                              "-v",str(policy_dir)+":/run/migration-storage-policy:ro",
+                              "-v",str(pathlib.Path(__file__).with_name("autonomous_storage_guard.py").resolve())+":/autonomous_storage_guard.py:ro",
+                              "-v",str(pathlib.Path(__file__).with_name("storage_policy.py").resolve())+":/storage_policy.py:ro"]
             docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(pathlib.Path(__file__).with_name("window_health.py").resolve())+":/window_health.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",*storage_args,image,"python","-B","/gateway.py")
+            launched_gateway_id=docker("inspect","hostei-fixture-gateway","--format","{{.Id}}")
             from cgroup_stress_probe import Probe
             memory_probe=Probe("hostei-fixture-gateway")
             last=None
@@ -374,17 +385,57 @@ time.sleep(7)
                     check(pressure.returncode==0,"pressure fixture failed")
                 check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"STOP cleared after memory release")
                 print("PASS actual gateway cgroup pressure two samples, sticky stop, new APPEND denied, no OOM",flush=True)
-            out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
-            check(kid in out[1].get("destroyed",[]),"revoke failed")
-            out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
-            check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
+            if guarded=="ambiguous":
+                # A separately scheduled local synthetic root callback invokes
+                # the actual loopback engine API. No source approval inference.
+                check(pathlib.Path("/proc/1/comm").read_text().strip()=="systemd","systemd fixture unavailable")
+                timer_root=monitor_root/"timer-revoke"
+                subprocess.run(["sudo","-n","install","-d","-m","0755","-o","root","-g","root",str(timer_root)],check=True)
+                cfg_source=p/"revoke-config.json"
+                cfg_source.write_text(json.dumps({"windowId":"synthetic-storage-ambiguous","accounts":[{"accountId":alice.aid,"keyId":kid},{"accountId":bob.aid,"keyId":kid_b}]}))
+                cfg_source.chmod(0o600)
+                subprocess.run(["sudo","-n","install","-m","0600","-o","root","-g","root",str(cfg_source),str(timer_root/"revoke.json")],check=True)
+                cfg_source.unlink()
+                timer_unit="hostei-storage-revoke-ci-"+str(os.getpid())
+                before_timer=time.time_ns()
+                subprocess.run(["sudo","-n","systemd-run","--unit="+timer_unit,"--on-active=5s","--timer-property=AccuracySec=1s",
+                    "--setenv=GITHUB_ACTIONS=true","--setenv=RUNNER_ENVIRONMENT=github-hosted",
+                    "--property=Restart=no","--property=RemainAfterExit=yes","--property=RuntimeMaxSec=30s","--property=UMask=0077",
+                    "--property=NoNewPrivileges=yes","--property=ProtectSystem=strict","--property=ReadWritePaths="+str(timer_root),
+                    "/usr/bin/python3","-B",str(pathlib.Path(__file__).with_name("revoke_timer_fixture.py").resolve()),str(timer_root/"revoke.json")],check=True)
+                subprocess.run(["sudo","-n","systemctl","is-active",timer_unit+".timer"],check=True)
+                for _ in range(40):
+                    if (timer_root/"receipt.json").exists():
+                        state=subprocess.check_output(["sudo","-n","systemctl","show",timer_unit+".service","-p","SubState","--value"],text=True).strip()
+                        if state=="exited":break
+                    time.sleep(1)
+                else:
+                    subprocess.run(["sudo","-n","journalctl","-u",timer_unit+".service","--no-pager","-n","20"],check=False)
+                    raise RuntimeError("independent synthetic revoke timer failed")
+                for prop,val in (("ExecMainStatus","0"),("NRestarts","0"),("Result","success")):
+                    check(subprocess.check_output(["sudo","-n","systemctl","show",timer_unit+".service","-p",prop,"--value"],text=True).strip()==val,"timer service result")
+                proof=json.loads((timer_root/"receipt.json").read_text())
+                check(proof=={"windowId":"synthetic-storage-ambiguous","revoked":2,"readbackNotFound":2,"originalLoginUnchanged":True,"finishedNs":proof["finishedNs"]} and before_timer<proof["finishedNs"]<=time.time_ns(),"exact callback receipt")
+                print("PASS independent real synthetic systemd timer revoke; two exact ID-only notFound readbacks, no restart, original login unchanged",flush=True)
+            else:
+                out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
+                check(kid in out[1].get("destroyed",[]),"revoke failed")
+                out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
+                check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
             for _ in range(30):
                 if c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403) and c.bad("/migration/status") in (401,403) and cb.bad("/migration/status") in (401,403):break
                 time.sleep(1)
             else:raise RuntimeError("revoked API keys still accepted")
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)
             memory_probe.finish(strict=True)
+            if guarded=="ambiguous":
+                check(docker("inspect","hostei-fixture-gateway","--format","{{.Id}}")==launched_gateway_id,"gateway identity")
+                docker("stop","--time","10",launched_gateway_id)
+                check(docker("inspect",launched_gateway_id,"--format","{{.State.Running}}")=="false","gateway did not stop")
+                print("PASS independent post-revoke readback denied and exact synthetic gateway stopped",flush=True)
     finally:
+        if timer_unit is not None:
+            subprocess.run(["sudo","-n","systemctl","stop",timer_unit+".timer",timer_unit+".service"],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         if monitor_root is not None:
             (monitor_root/"stop-monitor").touch()
             if monitor is not None:
@@ -394,6 +445,13 @@ time.sleep(7)
             # Only ephemeral local fixture files, no provider data deletion.
             subprocess.run(["sudo","-n","rm","-f",str(monitor_root/"storage-monitor/status.json")],check=True)
             subprocess.run(["sudo","-n","rmdir",str(monitor_root/"storage-monitor")],check=True)
+            from storage_policy_fixture import cleanup_policy
+            cleanup_policy(monitor_root)
+            timer_root=monitor_root/"timer-revoke"
+            if timer_root.exists():
+                for f in ("revoke.json","receipt.json"):
+                    subprocess.run(["sudo","-n","rm","-f",str(timer_root/f)],check=True)
+                subprocess.run(["sudo","-n","rmdir",str(timer_root)],check=True)
             (monitor_root/"stop-monitor").unlink()
             monitor_root.rmdir()
         if memory_probe is not None:memory_probe.finish(strict=False)

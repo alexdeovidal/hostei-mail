@@ -33,7 +33,7 @@ async function jmap(email) {
     assert.equal(result.method,'Mailbox/get');
     assert.ok(result.record && 'privateMetadata' in result.record);
     assert.ok(!result.record.metadata?.[NS], 'profile leaked to shared metadata');
-    return result.record.privateMetadata?.[NS] ?? null;
+    return result.record.privateMetadata?.[NS]?.jpeg ?? null;
   };
   const patch=async (ns,value)=>{
     const r=(await request([['Mailbox/set',{accountId:id,update:{[inbox]:{['privateMetadata/'+ns]:value}}},'u']]))[0];
@@ -101,7 +101,8 @@ try {
     await login(p,A);
     let row=await profile(p);
     await upload(row,await png(p,'#e84141'));
-    await expect(ownImg(row)).toBeVisible({timeout:30000});
+    try { await expect(ownImg(row)).toBeVisible({timeout:30000}); }
+    catch(err) { console.log('Synthetic upload diagnostic:',await row.innerText(),'JMAP photo length:',(await a.photo())?.length??0); throw err; }
     const savedA=await ownImg(row).getAttribute('src');
     assert.ok(savedA && savedA.length <=6400);assert.equal(await a.photo(),savedA);
     assert.equal(await b.photo(),null);
@@ -114,12 +115,12 @@ try {
     await upload(row,Buffer.alloc(5*1024*1024+1));
     await expect(row.getByRole('alert')).toBeVisible();
     assert.equal(await a.photo(),savedA);
-    assert.equal((await a.patch('org.hmailtest.too-large','x'.repeat(8193))).ok,false);
+    assert.equal((await a.patch('org.hmailtest.too-large',{padding:'x'.repeat(8193)})).ok,false);
     let quotaRefused=false; const inserted=[];
     try {
       for (let i=0;i<4;i++) {
         const ns='org.hmailtest.quota'+i;
-        const result=await a.patch(ns,'x'.repeat(7000));
+        const result=await a.patch(ns,{padding:'x'.repeat(7000)});
         if (!result.ok) {quotaRefused=true;break;}
         inserted.push(ns);
       }

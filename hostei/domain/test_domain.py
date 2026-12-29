@@ -40,6 +40,8 @@ class PolicyTests(unittest.TestCase):
 def render_fixture(output,cert,key):
     e=build_edge(entrypoint="websecure",resolver=None,cidrs=["127.0.0.1/32"],www=True,fixture=True)
     h=e["http"]; h["middlewares"]["hostei-webmail-cors"]={"headers":CORS}
+    # The fixture deliberately uses a nonstandard TLS port only; production stays 443.
+    h["middlewares"]["hboxai-www-redirect"]["redirectRegex"]["regex"]=r"^https://www\.hboxai\.com:14443/.*$"
     f={"headers":{"customRequestHeaders":{"X-Forwarded-Host":LEGACY,"X-Forwarded-Proto":"https"}}}
     h["middlewares"]["fixture-legacy-forwarded"]=f
     h["routers"]["fixture-legacy"]={"entryPoints":["websecure"],"rule":f"Host(`{LEGACY}`)",

@@ -64,7 +64,7 @@ def request(host,path,*,method="GET",extra=(),payload=None):
         hdr=Path(d)/"headers"; body=Path(d)/"body"
         cmd=["curl","--silent","--show-error","--noproxy","*","--connect-timeout","5","--max-time","20",
              "--resolve",f"{host}:14443:127.0.0.1","--cacert",os.environ["FIXTURE_CERT"],
-             "-X",method,"-D",str(hdr),"-o",str(body),"-w","%{http_code}",
+             *(["--head"] if method=="HEAD" else ["-X",method]),"-D",str(hdr),"-o",str(body),"-w","%{http_code}",
              "https://"+host+":14443"+path]
         for h in extra:cmd += ["-H",h]
         if payload is not None:cmd+=["--data-binary",json.dumps(payload)]

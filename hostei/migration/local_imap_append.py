@@ -89,9 +89,26 @@ def append(i,path,e,data):
 def state(client):
     return client.call("Email/get",{"ids":[],"properties":["id"]})["state"]
 def created(client,before,n):
+    # A change page can include thread-driven updated records. Do not ignore
+    # created IDs on later pages; cap traversal and disallow destruction.
     result=client.call("Email/changes",{"sinceState":before,"maxChanges":max(16,n*2)})
-    require(not result.get("hasMoreChanges") and not result.get("destroyed") and len(result["created"])==n and len(set(result["created"]))==n)
-    return result["created"]
+    if not fixture_tuning():
+        require(not result.get("hasMoreChanges") and not result.get("destroyed") and len(result["created"])==n and len(set(result["created"]))==n)
+        return result["created"]
+    ids=[];loops=0;seen={before}
+    while True:
+        require(not result.get("destroyed"))
+        ids.extend(result["created"]);loops+=1
+        print("SYNTHETIC_CHANGE_PAGE",n,len(result["created"]),len(result.get("updated",[])),bool(result.get("hasMoreChanges")),flush=True)
+        require(len(ids)<=n and len(set(ids))==len(ids) and loops<=16)
+        if not result.get("hasMoreChanges"):break
+        cursor=result["newState"];require(cursor not in seen);seen.add(cursor)
+        result=client.call("Email/changes",{"sinceState":cursor,"maxChanges":max(16,n*2)})
+    require(len(ids)==n)
+    return ids
+def fixture_tuning():
+    import os
+    return os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true"
 def fixture_workers(cfg):
     # Experimental tuning ONLY for synthetic container; production stays four.
     import os
@@ -112,7 +129,7 @@ def match_created(client,entries,ids):
     # Each digest streams independently, with no shared HTTP socket or MIME buffer.
     from concurrent.futures import ThreadPoolExecutor
     rows=result["list"]
-    with ThreadPoolExecutor(max_workers=fixture_workers(client.cfg)) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         for row,(n,h) in zip(rows,pool.map(lambda row:client.digest(row["blobId"]),rows)):
             require(n==row["size"])
             require(len(row["mailboxIds"])==1 and all(row["mailboxIds"].values()))

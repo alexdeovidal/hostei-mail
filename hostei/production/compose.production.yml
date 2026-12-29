@@ -1,0 +1,90 @@
+# Generic dedicated Hostei candidate. No public mail port until explicit overlay.
+# Pass a ROOT-ONLY env file outside Git; no plaintext secret in this template.
+name: hostei-production
+services:
+  stalwart:
+    image: "${HOSTEI_SERVER_IMAGE:?accepted hardened local tag}"
+    pull_policy: never
+    user: "2000:2000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:1587:587"
+      - "127.0.0.1:1993:993"
+    environment:
+      B2_APP_KEY_ID: "${B2_APP_KEY_ID:?active prefix scoped key}"
+      B2_APP_KEY: "${B2_APP_KEY:?active prefix scoped secret}"
+    volumes:
+      - stalwart-config:/etc/stalwart
+      - stalwart-data:/var/lib/stalwart
+      - type: bind
+        source: "${HOSTEI_BLOB_KEY_FILE:?separate blob key uid2000 mode0400}"
+        target: /run/secrets/hostei-blob.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${HOSTEI_BACKUP_KEY_FILE:?separate native backup key uid2000 mode0400}"
+        target: /run/secrets/hostei-backup.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${HOSTEI_NATIVE_BACKUP_DIR:?approved local encrypted checkpoint staging}"
+        target: /backup
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: "${HOSTEI_MOTOR_MEM:-6g}"
+    cpus: "${HOSTEI_MOTOR_CPUS:-3.5}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  webmail:
+    image: "${HOSTEI_WEBMAIL_IMAGE:?accepted exact local tag}"
+    pull_policy: never
+    user: "1001:0"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:13000:3000"
+    environment:
+      APP_NAME: Hostei Mail
+      APP_LOGO_LIGHT_URL: /branding/Hostei_Mark.svg
+      APP_LOGO_DARK_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_LIGHT_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_DARK_URL: /branding/Hostei_Mark.svg
+      LOGIN_LOGO_MAX_WIDTH: 200px
+      LOGIN_LOGO_MAX_HEIGHT: 60px
+      FAVICON_URL: /branding/Hostei_Icon_64.png
+      PWA_ICON_URL: /branding/Hostei_Icon_512.png
+      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/39c6c1204d2cf6759e6c2e3d19eb537df096ccf3
+      JMAP_SERVER_URL: "${HOSTEI_JMAP_URL:?valid external HTTPS JMAP}"
+      STALWART_FEATURES: "true"
+      ALLOW_CUSTOM_JMAP_ENDPOINT: "false"
+      SESSION_SECRET: "${HOSTEI_SESSION_SECRET:?exclusive secret}"
+      SETTINGS_SYNC_ENABLED: "true"
+      BULWARK_TELEMETRY: "off"
+    volumes:
+      - webmail-data:/app/data
+    restart: unless-stopped
+    mem_limit: "${HOSTEI_WEBMAIL_MEM:-2g}"
+    cpus: "${HOSTEI_WEBMAIL_CPUS:-1.5}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+volumes:
+  stalwart-config:
+  stalwart-data:
+  webmail-data:

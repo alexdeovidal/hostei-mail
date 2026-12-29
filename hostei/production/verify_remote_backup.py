@@ -29,11 +29,20 @@ def check_record(s3,bucket,r,expected_prefix,marker=False):
         body.close()
     need(size==r["size"] and sha.hexdigest()==r["sha256"],"remote_ciphertext_hash_mismatch")
     import datetime as dt
-    retention=s3.get_object_retention(Bucket=bucket,Key=key,VersionId=version)["Retention"]
+    # Version-pinned GET returns ObjectLock headers on B2 with read retention capability.
+    # If absent, try explicit version-pinned HEAD, then GET retention; any missing
+    # or erroneous retention proof fails closed (not an assumed lock).
+    mode=response.get("ObjectLockMode")
+    actual=response.get("ObjectLockRetainUntilDate")
+    if not mode or not actual:
+        headers=s3.head_object(Bucket=bucket,Key=key,VersionId=version)
+        mode,actual=headers.get("ObjectLockMode"),headers.get("ObjectLockRetainUntilDate")
+    if not mode or not actual:
+        retention=s3.get_object_retention(Bucket=bucket,Key=key,VersionId=version)["Retention"]
+        mode,actual=retention.get("Mode"),retention.get("RetainUntilDate")
     expected=dt.datetime.fromisoformat(r["retain_until"].replace("Z","+00:00"))
-    actual=retention["RetainUntilDate"]
     # S3 providers may truncate subsecond precision; expected is seconds UTC.
-    need(retention["Mode"]==r["mode"] and actual>=expected and actual>now(),"remote_retention_missing_or_short")
+    need(mode==r["mode"] and actual is not None and actual>=expected and actual>now(),"remote_retention_missing_or_short")
     return b"".join(data) if marker else None
 
 def verify(s3,bucket,prefix,receipt):

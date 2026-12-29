@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 from dataclasses import dataclass
 from pathlib import Path
 from provisioning_pool_mock import GateError, need
+from native_admin_directory_mock import NativeRouteGate
 
 ORIGIN="https://admin.hmail-fixture.invalid"
 ROLE_ACTIONS={
@@ -23,8 +24,8 @@ ROLE_ACTIONS={
  "master":{"nova_empresa","quota","backup","restore","config","abuso","limitar_envio","reputacao","aprovar"},
 }
 ACTIONS={
- "nova_empresa":"Cadastrar empresa", "quota":"Alterar quota", "backup":"Solicitar verificação de backup",
- "restore":"Solicitar ensaio de restore", "config":"Revisar configuração", "abuso":"Investigar abuso",
+ "nova_empresa":"Cadastrar empresa", "quota":"Solicitar ajuste de quota no Stalwart", "backup":"Solicitar verificação de backup",
+ "restore":"Solicitar ensaio de restore", "config":"Solicitar revisão no Stalwart", "abuso":"Investigar abuso",
  "limitar_envio":"Solicitar limitação de envio", "reputacao":"Verificar reputação", "aprovar":"Aprovar solicitação",
 }
 DOMAIN=re.compile(r"[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?\.invalid")
@@ -51,9 +52,10 @@ class Session:
     verified_mfa:bool
 
 class AdminFixture:
-    def __init__(self,pool,telemetry=None):
+    def __init__(self,pool,telemetry=None,native_directory=None):
         self.pool=pool
         self.telemetry=telemetry
+        self.native_directory=native_directory
         self.sessions={}
         self.requests={}
         self.audit=[]
@@ -182,7 +184,14 @@ class AdminFixture:
         for tid,c in cs.items():
             selection=' <input type="hidden" name="company" value="'+esc(tid)+'"><input type="hidden" name="note" value="revisao demonstrativa">'
             forms="".join(self.form(s,a,selection) for a in ("quota","backup","restore","config","abuso","limitar_envio","reputacao"))
-            table.append('<tr><td><strong>'+esc(c["name"])+'</strong><br>'+esc(c["domain"])+'</td><td>'+esc(c["stage"])+'</td><td>'+esc(c["vps"])+'</td><td>'+esc(c["users"])+'<br>'+gb(c["used"])+' / '+gb(c["quota"])+'</td><td>'+badges(c["backup"],"ok" if "simulado" in c["backup"] else "warn")+'<br>'+esc(c["restore"])+'</td><td>'+badges(c["risk"],"ok" if c["risk"]=="Normal" else "warn")+'<br>Fila '+esc(c["queue"])+'</td><td><details><summary>Gerenciar</summary>'+forms+'</details></td></tr>')
+            native="<small>Stalwart Admin · acesso privado pendente</small>"
+            if self.native_directory and self.telemetry:
+                try:
+                    installation=self.telemetry.read_model(s.role)[tid]["installation"]
+                    url=self.native_directory.resolve(s.role,tid,installation)
+                    native='<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">Abrir Stalwart Admin</a>'
+                except (KeyError,NativeRouteGate):pass
+            table.append('<tr><td><strong>'+esc(c["name"])+'</strong><br>'+esc(c["domain"])+'</td><td>'+esc(c["stage"])+'</td><td>'+esc(c["vps"])+'</td><td>'+esc(c["users"])+'<br>'+gb(c["used"])+' / '+gb(c["quota"])+'</td><td>'+badges(c["backup"],"ok" if "simulado" in c["backup"] else "warn")+'<br>'+esc(c["restore"])+'</td><td>'+badges(c["risk"],"ok" if c["risk"]=="Normal" else "warn")+'<br>Fila '+esc(c["queue"])+'</td><td>'+native+'<details><summary>Gerenciar</summary>'+forms+'</details></td></tr>')
         security=[]
         for c in cs.values():
             security.append('<tr><td>'+esc(c["domain"])+'</td><td>'+esc(c["spam"])+'</td><td>'+esc(c["rate"])+'</td><td>'+esc(c["rejections"])+'</td><td>'+esc(c["spf"])+' / '+esc(c["dkim"])+' / '+esc(c["dmarc"])+'</td></tr>')

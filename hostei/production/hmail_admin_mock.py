@@ -51,8 +51,9 @@ class Session:
     verified_mfa:bool
 
 class AdminFixture:
-    def __init__(self,pool):
+    def __init__(self,pool,telemetry=None):
         self.pool=pool
+        self.telemetry=telemetry
         self.sessions={}
         self.requests={}
         self.audit=[]
@@ -84,9 +85,9 @@ class AdminFixture:
         previous=self.audit[-1]["hash"] if self.audit else "0"*64
         doc=dict(event=event,actor=actor,subject=subject,previous=previous)
         self.audit.append({**doc,"hash":digest(doc)})
-    def _respond(self,start,status,body,headers=None):
+    def _respond(self,start,status,body,headers=None,content_type="text/html; charset=utf-8"):
         # Browser app and API are deliberately not CORS-enabled.
-        base=[("Content-Type","text/html; charset=utf-8"),("Cache-Control","no-store"),
+        base=[("Content-Type",content_type),("Cache-Control","no-store"),
               ("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
               ("X-Content-Type-Options","nosniff"),("Referrer-Policy","no-referrer"),
               ("X-Frame-Options","DENY"),("Permissions-Policy","camera=(), microphone=(), geolocation=()")]
@@ -97,6 +98,9 @@ class AdminFixture:
         path=environ.get("PATH_INFO","");method=environ.get("REQUEST_METHOD","")
         if method=="GET" and path=="/":
             return self._respond(start,"200 OK",self.render(s))
+        if method=="GET" and path=="/telemetry":
+            projection=self.telemetry_view(s)
+            return self._respond(start,"200 OK",json.dumps(projection,ensure_ascii=False),content_type="application/json; charset=utf-8")
         if path!="/workflow" or method!="POST":
             return self._respond(start,"405 Method Not Allowed","<p>Operação não permitida.</p>")
         if environ.get("HTTP_ORIGIN")!=ORIGIN or environ.get("CONTENT_TYPE","").split(";")[0]!="application/x-www-form-urlencoded":
@@ -114,6 +118,22 @@ class AdminFixture:
         except (GateError,ValueError,UnicodeError,KeyError):
             return self._respond(start,"403 Forbidden","<p>Solicitação bloqueada. Nenhuma ação externa foi aplicada.</p>")
         return self._respond(start,"303 See Other","<p>Solicitação registrada.</p>",[("Location","/")])
+    def telemetry_view(self,s):
+        if self.telemetry is None:return {"fixture":True,"state":"SEM_DADOS","companies":{}}
+        raw=self.telemetry.read_model(s.role)
+        out={}
+        for tenant,entry in raw.items():
+            if tenant not in self.companies:continue
+            signals={}
+            for kind,item in entry["signals"].items():
+                item=dict(item)
+                if item["data"] is not None:
+                    p=dict(item["data"])
+                    for k in ("receipt_sha256","restore_evidence_sha256","vps"):p.pop(k,None)
+                    item["data"]=p
+                signals[kind]=item
+            out[tenant]=signals
+        return {"fixture":True,"state":"AGREGADOS_FICTÍCIOS","companies":out}
     def workflow(self,s,rid,action,p):
         fields={"csrf","request","action"}
         if action=="nova_empresa":fields|={"domain","name","estimated_gb"}
@@ -170,6 +190,16 @@ class AdminFixture:
         for rid,r in self.requests.items():
             approve=self.form(s,"aprovar",'<input type="hidden" name="target" value="'+esc(rid)+'">',"Revisar solicitação") if r["actor"]!=s.actor and r["stage"]=="AGUARDANDO" else ""
             queue.append('<tr><td>'+esc(ACTIONS[r["action"]])+'</td><td>'+esc(r["stage"])+'</td><td>'+approve+'</td></tr>')
+        telemetry_rows=[]
+        for tid,signals in self.telemetry_view(s)["companies"].items():
+            def summarize(kind):
+                item=signals.get(kind,{"state":"SEM_DADOS","data":None});p=item["data"]
+                if p is None:return item["state"]
+                if kind=="vps":return "CPU "+str(p["cpu_pct"])+"% · RAM "+str(p["memory_pct"])+"% · disco livre "+gb(p["disk_free_bytes"])
+                if kind=="storage":return str(p["current_objects"])+" objetos · "+gb(p["current_bytes"])
+                if kind=="backup":return p["display_state"]
+                return str(p["queue_depth"])+" fila · "+str(p["auth_failures_5m"])+" falhas auth/5min"
+            telemetry_rows.append("<tr><td>"+esc(cs[tid]["domain"])+"</td>"+"".join("<td>"+esc(summarize(k))+"</td>" for k in ("vps","stalwart","storage","backup"))+"</tr>")
         add=self.form(s,"nova_empresa",'<label>Empresa <input name="name" maxlength="70" required placeholder="Empresa Demo"></label><label>Domínio de teste <input name="domain" required placeholder="empresa.invalid"></label><label>Estimativa GB <input name="estimated_gb" type="number" min="1" max="2000" required></label>')
         return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hmail Admin</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:#182738;font:15px system-ui,sans-serif}header{background:#006B9E;color:white;padding:24px 5%;display:flex;justify-content:space-between;align-items:center}header strong{font-size:27px}header span{font-size:13px;color:#e4f5ff}.brand{display:flex;align-items:center;gap:12px}.brand svg{width:42px;height:40px;flex:none}main{max-width:1440px;margin:auto;padding:24px 5%}.demo{background:#fff6df;color:#8a5b08;border:1px solid #f2d79b;padding:12px;border-radius:10px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0}.metric,.section{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px}.metric>*{display:block}.metric strong{font-size:31px;color:#006B9E;margin:6px 0}.metric span{color:#64748b}.section{margin-bottom:18px;overflow-x:auto}.section h2{margin:0 0 15px;font-size:20px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{color:#536981;background:#eef4fa;padding:10px}td{border-bottom:1px solid #e5ebf1;padding:12px;vertical-align:top}.badge{padding:4px 8px;border-radius:20px;white-space:nowrap;display:inline-block;font-size:12px}.ok{background:#dcfce7;color:#166534}.warn{background:#fef3c7;color:#854d0e}form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0}label{display:block;font-size:13px}input{display:block;padding:9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px}button{background:#006B9E;color:white;border:0;border-radius:8px;padding:9px 12px;cursor:pointer}summary{color:#006B9E;cursor:pointer}footer{color:#64748b;font-size:13px} @media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}main{padding:14px}table{min-width:760px}}
@@ -178,6 +208,7 @@ class AdminFixture:
 <div class="grid">"""+"".join(cards)+"""</div>
 <div class="section"><h2>Empresas e domínios</h2>"""+add+"""<table><thead><tr><th>Empresa</th><th>Onboarding</th><th>VPS</th><th>Usuários · quota</th><th>Backup · restore</th><th>Segurança</th><th>Ações</th></tr></thead><tbody>"""+"".join(table)+"""</tbody></table></div>
 <div class="section"><h2>Segurança, abuso e reputação</h2><p>Indicadores agregados demonstrativos, não leitura de mensagens.</p><table><thead><tr><th>Domínio</th><th>Spam detectado</th><th>Envios/minuto</th><th>Rejeições</th><th>SPF / DKIM / DMARC</th></tr></thead><tbody>"""+"".join(security)+"""</tbody></table></div>
+<div class="section"><h2>Saúde por VPS e empresa</h2><p>Telemetria """+("fictícia atual" if telemetry_rows else "ainda não conectada")+""" · somente métricas agregadas. Sem dados não significa sem problema.</p><table><thead><tr><th>Empresa</th><th>VPS</th><th>Motor de e-mail</th><th>Armazenamento</th><th>Backup</th></tr></thead><tbody>"""+"".join(telemetry_rows)+"""</tbody></table></div>
 <div class="section"><h2>Armazenamento e recuperação</h2><p>Slots elegíveis: """+esc(report["eligible_free"])+""". Reposição: """+("necessária" if report["replenish_before_exhausted"] else "capacidade disponível")+""". Retenção pretendida: COMPLIANCE 30 dias; simulação sem B2 real.</p><p>O estado CUTOVER_READY não altera DNS. Restauração e delta precisam de prova independente.</p></div>
 <div class="section"><h2>Solicitações auditadas</h2><table><thead><tr><th>Ação</th><th>Estado</th><th>Revisão separada</th></tr></thead><tbody>"""+"".join(queue)+"""</tbody></table><p>Eventos de auditoria: """+esc(len(self.audit))+""".</p></div>
 <footer>Hmail Admin · protótipo seguro offline · não implantado. Alterações externas desabilitadas.</footer></main></body></html>"""

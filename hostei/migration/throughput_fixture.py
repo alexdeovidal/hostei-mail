@@ -68,6 +68,19 @@ def run_account(p,account,c,boxes,amount):
         if not rows or last==cursor:break
         cursor=last
     check(seen==amount,"resume did not reconcile all rows")
+    # Reopen independent local source receipt store and re-send first duplicate
+    # pair after all later thread merges. Target must return same stable receipts,
+    # prove UID/flags/date and raw bytes again, never append duplicates.
+    if os.getenv("HOSTEI_FIXTURE_TOTAL"):
+        replay=sqlite3.connect(root/"replay.sqlite");schema(replay)
+        ids=[30,31]
+        n,m=send_new(replay,source,ids,c,boxes,{name:{"a":"fixturetag"} for name in names},hashlib.sha256(account.encode()).digest())
+        check(n==2 and m>0,"replay incomplete")
+        for key in ("scale-00000029","scale-00000030"):
+            a=journal.execute("SELECT destination_id FROM receipts WHERE source_key=?",(key,)).fetchone()
+            z=replay.execute("SELECT destination_id FROM receipts WHERE source_key=?",(key,)).fetchone()
+            check(a and a==z and a[0].startswith("imap_"),"stable UID changed after later thread activity")
+        replay.close()
     for box,n in expected.items():
         result=c.call("Email/query",{"filter":{"inMailbox":box},"limit":1,"calculateTotal":True})
         check(result["total"]==n,"destination folder totals")

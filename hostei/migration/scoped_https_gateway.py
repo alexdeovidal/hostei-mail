@@ -3,7 +3,7 @@ CI synthetic fixture; deployment requires independent firewall + timer, isolated
 backend peer, explicitly pinned TLS cert and operator-reviewed root config.
 Never logs headers, tokens, paths, messages, account identifiers or response bodies.
 """
-import http.server,http.client,ipaddress,json,os,re,ssl,threading,time,urllib.parse
+import http.server,http.client,ipaddress,json,os,re,socketserver,ssl,threading,time,urllib.parse
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
 READ={"Email/get","Email/query","Mailbox/get"}
@@ -37,12 +37,25 @@ def validate_jmap(data,accounts):
         else:raise ValueError("method denied")
     return req
 
-class Gateway(http.server.HTTPServer):
+class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
+    daemon_threads=True
+    # Source worker cap is four. Reject excess connections without queue growth.
+    request_queue_size=8
     allow_reuse_address=True
     def __init__(self,addr,config):
         self.cfg=config
+        self.slots=threading.BoundedSemaphore(4)
         super().__init__(addr,Handler)
         self.timeout=1
+    def process_request(self,request,addr):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request);return
+        try:super().process_request(request,addr)
+        except BaseException:
+            self.slots.release();raise
+    def process_request_thread(self,request,addr):
+        try:super().process_request_thread(request,addr)
+        finally:self.slots.release()
     def verify_request(self,sock,addr):
         return time.time()<self.cfg["expires"] and addr[0]==self.cfg["source_ip"]
 
@@ -125,7 +138,7 @@ def main():
     context.load_cert_chain("/run/migration/tls.crt","/run/migration/tls.key")
     s=Gateway(("0.0.0.0",cfg["port"]),cfg)
     s.socket=context.wrap_socket(s.socket,server_side=True,do_handshake_on_connect=False)
-    # A single request at a time limits load; process and firewall have independent TTL.
+    # At most four worker sockets; process and firewall have independent TTL.
     while time.time()<cfg["expires"]:s.handle_request()
     s.server_close()
 if __name__=="__main__":main()

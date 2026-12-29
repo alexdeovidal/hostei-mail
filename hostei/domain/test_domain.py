@@ -99,7 +99,12 @@ def check_routes():
         assert request(host,route)[0]==404,(host,route)
     for host in (APEX,LEGACY):
         c,h,_=request(host,"/pt/login");assert c==200,(host,c)
-        csp=" ".join(h.get("content-security-policy",[]));assert "frame-ancestors 'none'" in csp and "script-src" in csp
+        csp=" ".join(h.get("content-security-policy",[]))
+        directives={x.strip().split(" ",1)[0]:x.strip().split(" ",1)[1] for x in csp.split(";") if " " in x.strip()}
+        # Upstream allows self-framing (not third-party) for Safari PDF preview.
+        assert directives.get("frame-ancestors")=="'self'",(host,directives.get("frame-ancestors"))
+        assert "'nonce-" in directives.get("script-src","") and "'unsafe-eval'" not in directives.get("script-src",""),host
+        assert h.get("x-frame-options")==["SAMEORIGIN"],host
         if host==APEX:assert h["cache-control"]==["private, no-store"]
 def check_www():
     for method in ("GET","HEAD"):

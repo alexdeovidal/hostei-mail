@@ -33,7 +33,7 @@ OPAQUE=re.compile(r"[0-9a-f]{32}")
 def brand_mark():
     raw=(Path(__file__).resolve().parents[2]/'public/branding/Hostei_Mark.svg').read_bytes()
     # Original transparent official icon approved for Hmail; exact Git blob.
-    need(hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\\x00'+raw).hexdigest()=='3c0535fe112ebac352d10bc1bdc6f8ebc9b0f9a3','branding_pin')
+    need(hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='3c0535fe112ebac352d10bc1bdc6f8ebc9b0f9a3','branding_pin')
     return raw.decode('utf-8')
 
 def esc(v):return html.escape(str(v),quote=True)

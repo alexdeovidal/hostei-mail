@@ -6,7 +6,17 @@ import hashlib,json,re
 from source_stream_contract import require
 
 def digest_expr(expr):
-    return hashlib.sha256(json.dumps(expr,separators=(",",":"),sort_keys=True).encode()).hexdigest()
+    require(type(expr)==list,"rule expressions")
+    normalized=[]
+    for x in expr:
+        require(type(x)==dict,"rule expression")
+        # Only nft runtime packet/byte counters vary after setup. Preserve
+        # the counter instruction itself and any other fields exactly.
+        if set(x)=={"counter"} and isinstance(x["counter"],dict) and set(x["counter"])<={"packets","bytes"}:
+            require(all(type(v)==int and v>=0 for v in x["counter"].values()),"nft counter")
+            normalized.append({"counter":{}})
+        else:normalized.append(x)
+    return hashlib.sha256(json.dumps(normalized,separators=(",",":"),sort_keys=True).encode()).hexdigest()
 
 def validate(p):
     require(type(p)==dict and set(p)=={"windowId","manifestHash","maxMessages","gatewayId","gatewayImage","networkId","motorId","rules","port","keys"},"rollback plan")

@@ -1,0 +1,22 @@
+name: Autonomous storage guard synthetic contract
+on:
+  push:
+    branches: [hostei-autonomous-storage-guard-lab]
+    paths:
+      - hostei/migration/autonomous_storage_guard.py
+      - hostei/migration/test_autonomous_storage_guard.py
+      - .github/workflows/autonomous-storage-guard-lab.yml
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Standalone synthetic contract
+        run: |
+          cd hostei/migration
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_autonomous_storage_guard

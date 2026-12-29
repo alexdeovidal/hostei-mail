@@ -30,7 +30,7 @@ def exact(stream,n):
         b=stream.read(min(BASE,n-offset));require(b and len(b)<=n-offset)
         d[offset:offset+len(b)]=b;offset+=len(b)
     return d
-def parse(stream,length,allowed_account):
+def parse(stream,length,allowed_account,before_payload=None):
     require(4<length<=4+MAX_MANIFEST+MAX_TOTAL)
     mlen=struct.unpack(">I",exact(stream,4))[0];require(0<mlen<=MAX_MANIFEST)
     m=json.loads(exact(stream,mlen),object_pairs_hook=unique)
@@ -47,6 +47,9 @@ def parse(stream,length,allowed_account):
         datetime.datetime.strptime(e["receivedAt"],"%Y-%m-%dT%H:%M:%SZ")
         total+=e["size"]
     require(total<=MAX_TOTAL and length==4+mlen+total)
+    # Manifest count and complete bounded length are validated; no MIME body
+    # has been read or engine operation issued at this point.
+    if before_payload is not None:before_payload(len(rec))
     payload=[]
     for e in rec:
         data=exact(stream,e["size"]);require(hashlib.sha256(data).hexdigest()==e["sha256"]);payload.append(data)
@@ -61,11 +64,12 @@ def verify(client,entry,mid):
     flags={k.lower():v for k,v in row["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
     require(row["mailboxIds"]=={entry["mailboxId"]:True} and flags==entry["keywords"] and row["receivedAt"]==entry["receivedAt"])
     n,h=client.digest(row["blobId"]);require(n==entry["size"] and h==entry["sha256"])
-def receive(stream,length,client,db):
+def receive(stream,length,client,db,before_payload=None,before_append=None):
     # Account ID comes from the authenticated live session, never the body.
-    rec,payload=parse(stream,length,client.aid)
+    rec,payload=parse(stream,length,client.aid,before_payload)
     boxes=imap.mailbox_paths(client.call("Mailbox/get",{})["list"])
     require(all(e["mailboxId"] in boxes for e in rec))
+    if before_append is not None:before_append()
     schema(db);prior={};new=[]
     # Atomic durable reservation before touching engine.
     with db:

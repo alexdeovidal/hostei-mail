@@ -41,7 +41,7 @@ def render_fixture(output,cert,key):
     e=build_edge(entrypoint="websecure",resolver=None,cidrs=["127.0.0.1/32"],www=True,fixture=True)
     h=e["http"]; h["middlewares"]["hostei-webmail-cors"]={"headers":CORS}
     # The fixture deliberately uses a nonstandard TLS port only; production stays 443.
-    h["middlewares"]["hboxai-www-redirect"]["redirectRegex"]["regex"]=r"^https://www\.hboxai\.com:14443/.*$"
+    h["middlewares"]["hboxai-www-redirect"]["redirectRegex"]["regex"]=r"^https://www\.hboxai\.com(:14443)?/.*$"
     f={"headers":{"customRequestHeaders":{"X-Forwarded-Host":LEGACY,"X-Forwarded-Proto":"https"}}}
     h["middlewares"]["fixture-legacy-forwarded"]=f
     h["routers"]["fixture-legacy"]={"entryPoints":["websecure"],"rule":f"Host(`{LEGACY}`)",
@@ -97,12 +97,15 @@ def check_routes():
                        (APEX,"/setup"),(APEX,"/api/health/live"),(JMAP,"/admin"),
                        (JMAP,"/api"),(ADMIN,"/"),("www."+APEX,"/api/auth/session")]:
         assert request(host,route)[0]==404,(host,route)
-    code,h,_=request("www."+APEX,"/?token=synthetic-not-forwarded")
-    assert code in (301,302,307,308) and h["location"]==["https://hboxai.com/"],(code,h.get("location"))
     for host in (APEX,LEGACY):
         c,h,_=request(host,"/pt/login");assert c==200,(host,c)
         csp=" ".join(h.get("content-security-policy",[]));assert "frame-ancestors 'none'" in csp and "script-src" in csp
         if host==APEX:assert h["cache-control"]==["private, no-store"]
+def check_www():
+    for method in ("GET","HEAD"):
+        code,h,_=request("www."+APEX,"/?token=synthetic-not-forwarded",method=method)
+        assert code in (301,302,307,308) and h["location"]==["https://hboxai.com/"],(code,h.get("location"))
+    assert request("www."+APEX,"/",method="POST")[0]==404
 def check_sessions():
     payload={"serverUrl":"http://127.0.0.1:18080","username":"migrate@example.org",
              "password":"synthetic-Migration-Auth-2026!","remember":False}
@@ -133,7 +136,7 @@ def check_sessions():
 def run_http():
     # Run independent groups even if one fails; report only status, never cookies.
     failures=[]
-    for check in (check_cors,check_routes,check_sessions):
+    for check in (check_cors,check_routes,check_www,check_sessions):
         try:
             check();print("PASS:",check.__name__)
         except Exception as exc:

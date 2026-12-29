@@ -11,6 +11,8 @@ import threading
 import time
 import unittest
 import state_backup as b
+import state_reader as reader
+from unittest.mock import patch
 
 class FakeS3:
     """Synthetic object store models exact version, retention, and response-loss."""
@@ -126,6 +128,29 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(b.Gate,"retention_mismatch"):b.verify_restore(s,receipt,self.cert,self.key,self.base/"bad2")
         item["ObjectLockRetainUntilDate"]=keepret
         with self.assertRaises(KeyError):b.get_version(s,{**receipt["archive"],"version_id":"missing"})
+    def test_independent_reader_memory_only_and_exact_scope(self):
+        s=FakeS3();result=b.daily(self.root,self.journal,self.cert,self.fp,s,when=self.when)
+        raw,count=reader.verify(s,result["receipt"],self.cert,self.key)
+        self.assertEqual(count,4);self.assertEqual(b.validate_archive(raw)[1]["state/state.json"]["data"],(self.root/"state"/"state.json").read_bytes())
+        creds=self.base/"reader.env";creds.write_text("B2_APP_KEY_ID=syntheticId\nB2_APP_KEY=fixture/key+only\n");creds.chmod(0o600)
+        scope=reader.ScopedCurlReader(creds,self.journal)
+        with patch.object(reader.subprocess,"run") as run:
+            with self.assertRaises(b.Gate):scope.get_object(Bucket=b.BUCKET,Key="checkpoints/other/secret",VersionId="fake-123")
+            run.assert_not_called()
+        seen=[]
+        def fake_call(args,**kw):
+            self.assertIn("--aws-sigv4",args);self.assertIn("--config",args);self.assertIn("--max-filesize",args)
+            self.assertNotIn("syntheticId",str(args));self.assertNotIn("fixture/key+only",str(args))
+            self.assertIn(b'syntheticId:fixture/key+only',kw["input"])
+            self.assertTrue(args[-1].endswith("state.cms?versionId=version-1"))
+            p=Path(args[args.index("--dump-header")+1]);p.write_text("HTTP/2 200\nContent-Length: 3\nx-amz-version-id: version-1\nx-amz-object-lock-mode: COMPLIANCE\nx-amz-object-lock-retain-until-date: 2027-01-28T00:00:00Z\n")
+            Path(args[args.index("--output")+1]).write_bytes(b"abc")
+            seen.append(True)
+            return subprocess.CompletedProcess(args,0,b"200",b"")
+        with patch.object(reader.subprocess,"run",side_effect=fake_call):
+            item=scope.get_object(Bucket=b.BUCKET,Key=b.PREFIX+"2026-12-29/state.cms",VersionId="version-1")
+            self.assertEqual(item["Body"].read(),b"abc")
+        self.assertEqual(seen,[True])
     def test_ambiguous_ack_never_retries_or_marks_complete(self):
         for failed in (1,2):
             j=self.base/f"journal-{failed}";j.mkdir(mode=0o700)

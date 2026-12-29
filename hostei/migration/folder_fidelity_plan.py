@@ -68,7 +68,7 @@ def plan(rows,encoding,destination,mode="native-role"):
         role=n["role"];default=defaults.get(role);name=sp[-1]
         if default:
             used.add(default["id"])
-            if mode=="native-role":name=default["name"]
+            if mode=="native-role" or role=="inbox":name=default["name"]
             elif default["name"]!=name:
                 require(default["totalEmails"]==0,"never rename nonempty default")
                 renames.append({"id":default["id"],"from":default["name"],"to":name,"requiresExplicitApproval":True})

@@ -1,0 +1,132 @@
+"""Experimental bounded envelope migration receiver, synthetic CI only until approved.
+No archive path, extraction, compression, credentials or plaintext persistent files.
+One authenticated account, ≤128 records/64 MiB per batch. Engine receives local JMAP.
+"""
+import datetime,hashlib,http.client,io,json,os,re,sqlite3,struct,time,urllib.parse
+from contextlib import closing
+BASE=1024*1024
+MAX_ITEMS=128
+MAX_MIME=50_000_000
+MAX_TOTAL=64*BASE
+MAX_MANIFEST=256*1024
+CAP=["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]
+ID=r"[A-Za-z0-9_-]{1,128}"
+HEX=r"[a-f0-9]{64}"
+def require(x):
+    if not x:raise ValueError("envelope rejected")
+def unique(pairs):
+    out={}
+    for k,v in pairs:
+        require(k not in out);out[k]=v
+    return out
+def canonical(obj):return json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=True)
+def exact(stream,n):
+    require(0<=n<=MAX_TOTAL)
+    d=bytearray()
+    while len(d)<n:
+        b=stream.read(min(BASE,n-len(d)));require(b);d.extend(b)
+    return d
+def parse(stream,length,allowed_account):
+    require(4<length<=4+MAX_MANIFEST+MAX_TOTAL)
+    mlen=struct.unpack(">I",exact(stream,4))[0];require(0<mlen<=MAX_MANIFEST)
+    m=json.loads(exact(stream,mlen),object_pairs_hook=unique)
+    require(set(m)=={"version","accountId","records"} and m["version"]==1 and m["accountId"]==allowed_account)
+    rec=m["records"];require(type(rec)==list and 1<=len(rec)<=MAX_ITEMS)
+    refs=set();total=0
+    for e in rec:
+        require(type(e)==dict and set(e)=={"ref","sha256","size","mailboxId","keywords","receivedAt"})
+        require(re.fullmatch(HEX,e["ref"]) and e["ref"] not in refs and re.fullmatch(HEX,e["sha256"]));refs.add(e["ref"])
+        require(type(e["size"])==int and 0<e["size"]<=MAX_MIME and re.fullmatch(ID,e["mailboxId"]))
+        require(type(e["keywords"])==dict and len(e["keywords"])<=128)
+        for k,v in e["keywords"].items():require(type(k)==str and 0<len(k)<=128 and k==k.lower() and v is True and k not in ("$hasattachment","$hasnoattachment"))
+        require(type(e["receivedAt"])==str and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",e["receivedAt"]))
+        datetime.datetime.strptime(e["receivedAt"],"%Y-%m-%dT%H:%M:%SZ")
+        total+=e["size"]
+    require(total<=MAX_TOTAL and length==4+mlen+total)
+    payload=[]
+    for e in rec:
+        data=exact(stream,e["size"]);require(hashlib.sha256(data).hexdigest()==e["sha256"]);payload.append(data)
+    return rec,payload
+def schema(db):
+    db.execute("PRAGMA synchronous=FULL")
+    db.execute("CREATE TABLE IF NOT EXISTS envelope (account TEXT NOT NULL, ref TEXT NOT NULL, meta TEXT NOT NULL, destination TEXT, state TEXT NOT NULL, PRIMARY KEY(account,ref))")
+def verify(client,entry,mid):
+    e=client.call("Email/get",{"ids":[mid],"properties":["id","blobId","mailboxIds","keywords","receivedAt"]})
+    require(not e.get("notFound") and len(e["list"])==1 and e["list"][0]["id"]==mid);row=e["list"][0]
+    flags={k.lower():v for k,v in row["keywords"].items() if k.lower() not in ("$hasattachment","$hasnoattachment")}
+    require(row["mailboxIds"]=={entry["mailboxId"]:True} and flags==entry["keywords"] and row["receivedAt"]==entry["receivedAt"])
+    n,h=client.digest(row["blobId"]);require(n==entry["size"] and h==entry["sha256"])
+def receive(stream,length,client,db):
+    # Account ID comes from the authenticated live session, never the body.
+    rec,payload=parse(stream,length,client.aid)
+    boxes={x["id"] for x in client.call("Mailbox/get",{})["list"]}
+    require(all(e["mailboxId"] in boxes for e in rec))
+    schema(db);prior={};new=[]
+    # Atomic durable reservation before touching engine.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for i,e in enumerate(rec):
+            row=db.execute("SELECT meta,destination,state FROM envelope WHERE account=? AND ref=?",(client.aid,e["ref"])).fetchone()
+            if row:
+                require(row[0]==canonical(e) and row[1] and row[2]=="verified")
+                prior[i]=row[1]
+            else:
+                db.execute("INSERT INTO envelope VALUES(?,?,?,NULL,'pending')",(client.aid,e["ref"],canonical(e)));new.append(i)
+    results={}
+    for i,mid in prior.items():verify(client,rec[i],mid);results[i]=mid
+    for start in range(0,len(new),16):
+        group=new[start:start+16];req={}
+        for i in group:
+            e=rec[i]; blob=client.upload(payload[i]);require(blob["size"]==e["size"])
+            req[str(i)]={"blobId":blob["blobId"],"mailboxIds":{e["mailboxId"]:True},"keywords":e["keywords"],"receivedAt":e["receivedAt"]}
+        answer=client.call("Email/import",{"emails":req});created=answer.get("created") or {}
+        # Even partial responses reserve returned IDs; never retry pending blindly.
+        with db:
+            for i in group:
+                key=str(i)
+                if key in created:db.execute("UPDATE envelope SET destination=? WHERE account=? AND ref=?",(created[key]["id"],client.aid,rec[i]["ref"]))
+        require(set(created)==set(req))
+        for i in group:
+            mid=created[str(i)]["id"];verify(client,rec[i],mid)
+            with db:db.execute("UPDATE envelope SET state='verified' WHERE account=? AND ref=?",(client.aid,rec[i]["ref"]))
+            results[i]=mid
+    require(len(results)==len(rec) and len(set(results.values()))==len(rec))
+    return [{"ref":e["ref"],"destinationId":results[i],"sha256":e["sha256"],"size":e["size"]} for i,e in enumerate(rec)]
+
+class LocalJmap:
+    """Backend peer is set by trusted gateway config. No admin/master credentials."""
+    def __init__(self,cfg,auth):
+        self.cfg=cfg;self.auth=auth
+        require(re.fullmatch(r"Bearer API_[A-Za-z0-9_-]+",auth))
+        s=json.loads(self.request("GET","/jmap/session"))
+        self.aid=s["primaryAccounts"][CAP[1]]
+        require(self.aid in cfg["accounts"] and set(s["accounts"])=={self.aid})
+        self.upload_path="/jmap/upload/"+self.aid
+        self.max_upload=s["capabilities"][CAP[0]]["maxSizeUpload"]
+    def request(self,method,path,body=None,typ=None,digest=False):
+        c=http.client.HTTPConnection(self.cfg["backend_ip"],self.cfg["backend_port"],timeout=90)
+        try:
+            h={"Host":self.cfg["backend_host"],"Authorization":self.auth,"Connection":"close"}
+            if typ:h["Content-Type"]=typ
+            c.request(method,path,body=body,headers=h)
+            r=c.getresponse();require(200<=r.status<300)
+            if digest:
+                n=0;sha=hashlib.sha256()
+                while True:
+                    b=r.read(BASE)
+                    if not b:break
+                    n+=len(b);require(n<=MAX_MIME);sha.update(b)
+                return n,sha.hexdigest()
+            b=r.read(4*BASE+1);require(len(b)<=4*BASE);return b
+        finally:c.close()
+    def call(self,name,args):
+        require(name in ("Email/get","Email/import","Mailbox/get"))
+        req={"using":CAP,"methodCalls":[[name,{"accountId":self.aid,**args},"c"]]}
+        r=json.loads(self.request("POST","/jmap/",canonical(req).encode(),"application/json"))
+        a=r["methodResponses"][0];require(a[0]==name and a[2]=="c");return a[1]
+    def upload(self,data):
+        require(0<len(data)<=min(self.max_upload,MAX_MIME))
+        return json.loads(self.request("POST",self.upload_path,data,"message/rfc822"))
+    def digest(self,blob):
+        require(re.fullmatch(ID,blob))
+        return self.request("GET","/jmap/download/"+self.aid+"/"+blob+"/message.eml?type=message%2Frfc822",digest=True)

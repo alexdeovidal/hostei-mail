@@ -100,7 +100,7 @@ def main():
             status,body=envelope(items);check(status==200 and json.loads(body)["verified"]==verified,"repeat envelope changed IDs")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"envelope multiplicity")
             check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
-            check(envelope([(18,data)],account=bob.aid)[0]==403,"wrong account accepted")
+            check(envelope([(18,b"Subject: wrong\\r\\n\\r\\nfixture")],account=bob.aid)[0]==403,"wrong account accepted")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"negative tests created data")
             child=alice.call("Mailbox/set",{"create":{"x":{"name":"Migração & arquivos","parentId":folder,"isSubscribed":True}}})["created"]["x"]["id"]
             stat,_=envelope([(19,data)],box=child);check(stat==200,"nested unicode mailbox failed")

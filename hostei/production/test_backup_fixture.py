@@ -69,18 +69,20 @@ def main():
         c["custody"].update({kind+"_fingerprint":cert_fingerprint(str(certs[kind][0])) for kind in certs})
         validate(c,fixture=True)
         old_web="sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
-        new_web="sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f"
+        previous_web="sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f"
+        new_web="sha256:8a28de87b1104ca6f95a86f9449ac49bcd0c0c04ef6f8e59bfb047103d370843"
         assert WEB_ID==new_web
-        for approved_web in (old_web,new_web):
+        for approved_web in (old_web,previous_web,new_web):
             verify_image_ids({"motor":MOTOR_ID,"webmail":approved_web})
         for invalid_ids in (None,{},{"motor":MOTOR_ID,"webmail":"sha256:"+"0"*64},
                             {"motor":"sha256:"+"0"*64,"webmail":new_web},
                             {"motor":MOTOR_ID,"webmail":new_web,"extra":"invalid"},
                             {"motor":MOTOR_ID,"webmail":[]}):
             expect_failure(lambda:verify_image_ids(invalid_ids),"unapproved_checkpoint_image_ids")
-        old_config=copy.deepcopy(c)
-        old_config["image_ids"]["webmail"]=old_web
-        expect_failure(lambda:validate(old_config,fixture=True),"unapproved_image_ids")
+        for stale_web in (old_web,previous_web):
+            old_config=copy.deepcopy(c)
+            old_config["image_ids"]["webmail"]=stale_web
+            expect_failure(lambda:validate(old_config,fixture=True),"unapproved_image_ids")
         unknown_config=copy.deepcopy(c)
         unknown_config["image_ids"]["webmail"]="sha256:"+"0"*64
         expect_failure(lambda:validate(unknown_config,fixture=True),"unapproved_image_ids")

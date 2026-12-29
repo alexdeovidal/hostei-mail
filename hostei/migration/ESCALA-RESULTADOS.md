@@ -63,7 +63,7 @@ e 0 delete markers. O fixture deliberadamente contém MIME idênticos em duas
 contas, portanto o número de objetos não é o número de mensagens. As versões
 extras não provam perda nem corrupção: a multiplicidade de mensagens foi
 verificada pelo motor. Cada blob real pode ter latência, tamanho e política
-diferentes; não prometer taxa ou prazo de produção a partir desses números. O novo [job v2 162573766031](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545425093/job/162573766031) passou 1.024 mensagens no Moto com typed v2, negativas e revogação, 114,127 s = 8,972/s; 499 latest/970 versões/0 deletes. Comparativo 4×4 com corpus idêntico e teto agregado 64MiB em andamento.
+diferentes; não prometer taxa ou prazo de produção a partir desses números. O novo [job v2 162573766031](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545425093/job/162573766031) passou 1.024 mensagens no Moto com typed v2, negativas e revogação, 114,127 s = 8,972/s; 499 latest/970 versões/0 deletes. [Comparativo 4×4 vs 2×8, CI 52545845704](https://github.com/alexdeovidal/hostei-mail/actions/runs/52545845704) passou integralmente os dois jobs com v2, MESMOS 1.024 MIME/124.859.416 bytes, atraso Moto 100ms e teto agregado 64MiB. 2×8 = 115,497s / 8,866 msg/s; 4×4 = 127,648s / 8,022 msg/s, aproximadamente 9,5% menor. Ambos 499 latest/61.643.906 bytes/zero delete markers; versões 956 vs 1.009. Quatro tokens individuais revogados. Não há evidência de benefício para ampliar de duas para quatro contas neste modelo; manter duas até justificar por outra medição. A repetição com prova explícita de quinto slot e cap agregado é CI 52545971052.
 
 ## Achados e decisão técnica
 

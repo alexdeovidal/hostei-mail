@@ -13,6 +13,7 @@ import { useConfig } from "@/hooks/use-config";
 import { useContactPhotoSrc } from "@/hooks/use-contact-photo";
 import { usePluginAvatar } from "@/hooks/use-plugin-avatar";
 import { useAccountPicture } from "@/hooks/use-account-picture";
+import { useOwnProfilePhoto } from "@/hooks/use-own-profile-photo";
 import { withBasePath } from "@/lib/browser-navigation";
 import { IS_LITE } from "@/lib/lite";
 import { avatarUrlAllowed, sampleAvatarsAllowed } from "@/lib/outgoing-hosts";
@@ -191,6 +192,8 @@ function getProfilePictureUrl(email: string, domain: string, devMode: boolean, n
 }
 
 interface AvatarProps {
+  /** Explicit own account controls only; never look up private profile photos by email. */
+  profileAccountId?: string;
   name?: string;
   email?: string;
   /**
@@ -231,7 +234,7 @@ interface AvatarProps {
   preferSharedContact?: boolean;
 }
 
-export function Avatar({ name, email, contactPhoto, size = "md", className, disableImages = false, disableFavicon = false, fallbackColor, senderWarning, brandDomain, brandExact = false, title, preferSharedContact = false }: AvatarProps) {
+export function Avatar({ profileAccountId, name, email, contactPhoto, size = "md", className, disableImages = false, disableFavicon = false, fallbackColor, senderWarning, brandDomain, brandExact = false, title, preferSharedContact = false }: AvatarProps) {
   const [imgError, setImgError] = useQuietState(false);
   // After a sender icon didn't show: which ones to skip is in failedBrandDomains and failedFaviconDomains.
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
@@ -257,6 +260,9 @@ export function Avatar({ name, email, contactPhoto, size = "md", className, disa
   });
   const accountColor = account?.avatarColor;
   const accountPicture = useAccountPicture(account, disableImages);
+  const { photo: ownProfilePhoto } = useOwnProfilePhoto(profileAccountId, disableImages);
+  const [failedOwnProfilePhoto, setFailedOwnProfilePhoto] = useQuietState<string | null>(null);
+  const resolvedOwnProfile = ownProfilePhoto && ownProfilePhoto !== failedOwnProfilePhoto ? ownProfilePhoto : null;
   const [failedAccountPicture, setFailedAccountPicture] = useQuietState<string | null>(null);
   const { devMode } = useConfig();
   // Re-render when the config arrives: until then nothing outside is asked (#903).
@@ -318,7 +324,7 @@ export function Avatar({ name, email, contactPhoto, size = "md", className, disa
   const showFavicon =
     !IS_LITE && senderIconsMayLoad() && !disableFavicon && senderFavicons && faviconDomain && !PERSONAL_DOMAINS.has(faviconDomain) && !imgError && !domainFailed;
 
-  // Priority: contact photo > identity provider photo > BIMI logo > plugin avatar (e.g. Gravatar) > custom avatar > profile picture > company favicon > initials
+  // Priority: explicit own profile (account controls) > contact photo > identity provider photo > BIMI logo > plugin avatar (e.g. Gravatar) > custom avatar > profile picture > company favicon > initials
   // The user's own contact card photo stays first: it is the one they chose here.
   const resolvedAccountPicture = accountPicture && accountPicture !== failedAccountPicture && avatarUrlAllowed(accountPicture) ? accountPicture : null;
   const customAvatar = devMode && email && sampleAvatarsAllowed() ? CUSTOM_AVATARS[email.toLowerCase()] : null;
@@ -332,7 +338,7 @@ export function Avatar({ name, email, contactPhoto, size = "md", className, disa
     !IS_LITE && senderIconsMayLoad() && senderFavicons && !!brandDomain && domain === brandDomain && !failedBrandDomains.has(brandDomain)
     && !failedBrandDomains.has(failedBrandKey(brandDomain, brandReach));
   const brandSrc = showBrand ? withBasePath(`/api/bimi?${brandQuery(brandDomain!, brandReach)}${faviconRefreshedAt ? `&v=${faviconRefreshedAt}` : ""}`) : null;
-  const photoSrc = resolvedContactPhoto || sharedStandIn || resolvedAccountPicture || brandSrc || pluginAvatar || customAvatar || profilePic || null;
+  const photoSrc = resolvedOwnProfile || resolvedContactPhoto || sharedStandIn || resolvedAccountPicture || brandSrc || pluginAvatar || customAvatar || profilePic || null;
   const faviconSrc = showFavicon ? withBasePath(`/api/favicon?domain=${encodeURIComponent(faviconDomain!)}${faviconRefreshedAt ? `&v=${faviconRefreshedAt}` : ""}`) : null;
   const imgSrc = disableImages ? null : (photoSrc || faviconSrc);
   const isFavicon = imgSrc !== null && imgSrc === faviconSrc;
@@ -341,6 +347,10 @@ export function Avatar({ name, email, contactPhoto, size = "md", className, disa
   // `reason` matters for a sender icon: a server that says there is none is
   // believed on later visits too, one that says "not now" is asked again soon.
   const handleImgError = useCallback((reason: NoIconReason = "failed") => {
+    if (resolvedOwnProfile && imgSrc === resolvedOwnProfile) {
+      setFailedOwnProfilePhoto(resolvedOwnProfile);
+      return;
+    }
     if (resolvedContactPhoto && imgSrc === resolvedContactPhoto) {
       setFailedContactPhoto(resolvedContactPhoto);
       return;
@@ -371,7 +381,7 @@ export function Avatar({ name, email, contactPhoto, size = "md", className, disa
     if (faviconDomain && isFavicon) failedFaviconDomains.add(faviconDomain, reason);
     if (isFavicon && reason === "not-now") drawAgain();
     else setImgError(true);
-  }, [imgSrc, pluginAvatar, faviconDomain, isFavicon, resolvedContactPhoto, sharedStandIn, pictureLogin, sharedEmail, resolvedAccountPicture, brandSrc, brandDomain, brandReach, setImgError, setFailedPluginAvatar, setFailedAccountPicture]);
+  }, [resolvedOwnProfile, setFailedOwnProfilePhoto, imgSrc, pluginAvatar, faviconDomain, isFavicon, resolvedContactPhoto, sharedStandIn, pictureLogin, sharedEmail, resolvedAccountPicture, brandSrc, brandDomain, brandReach, setImgError, setFailedPluginAvatar, setFailedAccountPicture]);
 
   // A sender icon is drawn only once it loaded and is a real icon: until
   // then the initials show, never an empty white circle. Other pictures

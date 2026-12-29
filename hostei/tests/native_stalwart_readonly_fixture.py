@@ -5,11 +5,13 @@ import base64
 import json
 import os
 import secrets
+import uuid
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"production"))
 import native_schema2_fixture as f
-from stalwart_readonly_adapter import CountAdapter,AdapterGate,transport,PERMISSIONS,CORE,MAIL,MGMT
+from stalwart_readonly_adapter import CountAdapter,StalwartCountProvider,AdapterGate,transport,PERMISSIONS,CORE,MAIL,MGMT
+from hmail_telemetry_mock import Binding,ReadOnlyCollectors,TelemetryStore
 
 def basic(u,p):return "Basic "+base64.b64encode((u+":"+p).encode()).decode()
 def rows(kind):
@@ -63,13 +65,14 @@ def main():
     secret=p["created"]["probe"].get("secret")
     assert isinstance(secret,str) and secret.startswith("API_"),"fixture_api_key_secret"
     req=transport(source,"Bearer "+secret,fixture=True,fixture_host=host)
-    adapter=CountAdapter(req,"install-target","tenant-target",target)
-    out=adapter.accounts("install-target","tenant-target")
+    inst,tenant,vps=(uuid.uuid4().hex for _ in range(3))
+    adapter=CountAdapter(req,inst,tenant,target)
+    out=adapter.accounts(inst,tenant)
     expected_target=sum(x.get("domainId")==target for x in accounts)
     expected_other=sum(x.get("domainId")==other for x in accounts)
     print("Fixture domain aggregate observed",out["account_objects"],"expected",expected_target,"other",expected_other,flush=True)
     assert expected_target>=4 and expected_other==2 and out["account_objects"]==expected_target and out["account_usage_bytes"] is None and out["quota_bytes"] is None,"fixture_count"
-    try:adapter.accounts("install-target","tenant-other")
+    try:adapter.accounts(inst,uuid.uuid4().hex)
     except AdapterGate as e:assert str(e)=="tenant_scope"
     else:raise AssertionError("adapter scope bypass")
     # Native Community permission is not domain-scoped; a direct credential
@@ -85,7 +88,13 @@ def main():
     deny(req,"x:Account/set",{"update":{alice:{"description":"should-not-change"}}})
     deny(req,"x:Account/set",{"update":{alice:{"credentials/0/secret":"fixture-denied"}}})
     deny(req,"x:ApiKey/set",{"accountId":alice,"create":{"forbidden":{"description":"fixture-denied"}}})
-    assert adapter.accounts("install-target","tenant-target")==out
+    assert adapter.accounts(inst,tenant)==out
+    binding=Binding(uuid.uuid4().hex,inst,tenant,"stalwart",secrets.token_bytes(32),vps)
+    bridge=ReadOnlyCollectors(binding,StalwartCountProvider(adapter,vps))
+    db=TelemetryStore(f.ROOT/"telemetry.sqlite",[binding]);doc,signature=bridge.collect(1)
+    assert db.ingest(doc,signature)=="INGESTED"
+    projected=db.read_model("master")[tenant]["signals"]["stalwart"]["data"]
+    assert projected==out and projected["quota_bytes"] is None;db.close()
     assert f.ready("alice@example.org","test-pass-123"),"original_auth_preserved"
     print("STALWART_READONLY_PASS: exact role, bearer Replace query-only; configured zone count matches exact synthetic inventory; cross-tenant adapter denied; native Community raw key domain-broad; Gets/mail/admin/credential changes denied",flush=True)
 

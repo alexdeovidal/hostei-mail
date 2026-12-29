@@ -384,7 +384,7 @@ def main():
     send_to("alice@example.org","bob@example.org",post,b"after checkpoint")
     assert pid("hostei-native-source")==initial_pid and not snap.guard(snap.digest)
     run("docker","stop","--time","30","hostei-native-source")
-    run("docker","rm","hostei-native-source","hostei-native-source-moto","-f")
+    run("docker","rm","-f","hostei-native-source","hostei-native-source-moto")
     run("docker","network","rm","hostei-native-source-net")
     # Reconstruct the native backup from schema2 retrieval only.
     restored_backup=ROOT/"restored-backup";restored_backup.mkdir()
@@ -411,6 +411,7 @@ def main():
     assert [(rel,hash_file(p)) for rel,p in restored_chunks]==[(rel,hash_file(p)) for rel,p in chunks]
     # Restore command isolated from any network. Its globals now specify only
     # reconstituted files, not the original native backup or key volume.
+    run("sudo","chown","-R","2000:2000",str(restored_backup))
     KEYS=restored_keys;BACKUP=restored_backup
     native_restore("hostei-native-restore-command","hostei-native-restored-data",BACKUP,rebuilt.name,"backup.key")
     run("docker","network","create","--internal","hostei-native-restore-net")

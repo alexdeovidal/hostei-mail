@@ -1,0 +1,49 @@
+{
+  "active": {
+    "bucket": "",
+    "region": "",
+    "prefix": "production/",
+    "credentials_file": "/etc/hostei-mail/backup/active-reader.json"
+  },
+  "backup": {
+    "bucket": "",
+    "region": "",
+    "prefix": "checkpoints/REPLACE_OPAQUE_ID/",
+    "credentials_file": "/etc/hostei-mail/backup/writer.json"
+  },
+  "retention": {
+    "mode": "",
+    "days": 0
+  },
+  "image_ids": {
+    "motor": "sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae",
+    "webmail": "sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
+  },
+  "motor_container": "",
+  "webmail_container": "",
+  "inventory_limit": 0,
+  "max_object_bytes": 0,
+  "timeout_seconds": 0,
+  "min_free_bytes": 0,
+  "native_mount": "/backup",
+  "native_dir": "/var/lib/hostei-mail/native-backup",
+  "scratch_dir": "/var/lib/hostei-mail/backup-scratch",
+  "blob_key_mount": "/run/secrets/hostei-blob.key",
+  "backup_key_mount": "/run/secrets/hostei-backup.key",
+  "cli_token_file": "/etc/hostei-mail/backup/cli-token",
+  "cli_url": "http://127.0.0.1:18080",
+  "cli_binary": "/usr/local/bin/stalwart-cli",
+  "backup_key_id": "",
+  "blob_key_id": "",
+  "backup_key_file": "/etc/hostei-mail/keys/backup.key",
+  "blob_key_file": "/etc/hostei-mail/keys/blob.key",
+  "custody": {
+    "metadata_cert": "/etc/hostei-mail/custody/metadata-public.pem",
+    "metadata_fingerprint": "",
+    "blob_cert": "/etc/hostei-mail/custody/blob-public.pem",
+    "blob_fingerprint": ""
+  },
+  "version_retention_verified": false,
+  "no_purge_during_window_verified": false,
+  "configuration_recovery_reference": ""
+}

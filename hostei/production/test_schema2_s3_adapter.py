@@ -6,6 +6,8 @@ import io
 import os
 import unittest
 import uuid
+import tempfile
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -18,6 +20,8 @@ from backup_schema2_prototype import (
 from schema2_s3_adapter import (
     S3BackupWriter, S3BackupReader, S3SourceReader, WriterWithCustodyProof
 )
+
+from schema2_b2_lab_probe import write_probe, verify_probe, writer_cannot_read
 
 INSTALL="schema2_synthetic"
 MODE="COMPLIANCE"
@@ -123,6 +127,20 @@ class MotoRoleTest(unittest.TestCase):
         with self.assertRaises(GateError):
             opaque.read(old_item)
         self.assertTrue(opaque.prove_exact(inventory[0]))
+        with tempfile.TemporaryDirectory() as tmp:
+            journal=Path(tmp)/"receipt.jsonl";run_id=uuid.uuid4().hex
+            write_probe(writer,INSTALL,run_id,MODE,30,journal)
+            result=verify_probe(reader,INSTALL,run_id,journal)
+            self.assertEqual(result["state"],"LAB_PROVIDER_VERSION_LOCK_HASH_VERIFIED")
+            self.assertEqual(result["bytes"],3*65536)
+            self.assertFalse(result["source_no_purge_proved"])
+            with self.assertRaises(FileExistsError):
+                write_probe(writer,INSTALL,run_id,MODE,30,journal)
+            # Moto does not emulate separate B2 IAM; it must not pass a deny check.
+            with self.assertRaisesRegex(GateError,"writer_has_read_permission"):
+                writer_cannot_read(writer,INSTALL,run_id,journal)
+            with self.assertRaises(GateError):
+                verify_probe(reader,INSTALL,uuid.uuid4().hex,journal)
         setup.delete_object(Bucket=ACTIVE,Key="production/fixture")
         with self.assertRaisesRegex(GateError,"delete_marker"):
             list(opaque.list_stable_latest())

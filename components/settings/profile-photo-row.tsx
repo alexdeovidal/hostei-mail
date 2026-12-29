@@ -1,14 +1,20 @@
 'use client';
 import { useRef, useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale } from 'next-intl';
 import { SettingItem } from './settings-section';
 import { Button } from '@/components/ui/button';
 import { Avatar } from '@/components/ui/avatar';
 import { normalizeProfileFile } from '@/lib/hmail-profile-photo';
 import { useOwnProfilePhoto } from '@/hooks/use-own-profile-photo';
 
+const COPY = {
+  en: { title: 'Profile photo', description: 'Private to your account in Hmail. Other mail providers decide which sender pictures they show.', upload: 'Choose photo', remove: 'Remove', retry: 'Try again', unavailable: 'Not available for this account.', working: 'Working…', error: 'Could not save the photo. Choose a JPEG, PNG or WebP, up to 5 MB, or try again.' },
+  pt: { title: 'Foto de perfil', description: 'Privada na sua conta Hmail. Outros provedores decidem quais fotos de remetente exibem.', upload: 'Escolher foto', remove: 'Remover', retry: 'Tentar novamente', unavailable: 'Indisponível nesta conta.', working: 'Processando…', error: 'Não foi possível salvar a foto. Escolha JPEG, PNG ou WebP de até 5 MB ou tente novamente.' },
+};
+
 export function ProfilePhotoRow({ accountId, name, email }: { accountId: string | null; name?: string; email?: string }) {
-  const t = useTranslations('settings.account.profile_photo');
+  const copy = COPY[useLocale().toLowerCase().startsWith('pt') ? 'pt' : 'en'];
+  const t = (key: keyof typeof COPY.en) => copy[key];
   const { status, photo, save, retry } = useOwnProfilePhoto(accountId);
   const picker = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);

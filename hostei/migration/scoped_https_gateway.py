@@ -5,10 +5,11 @@ Never logs headers, tokens, paths, messages, account identifiers or response bod
 """
 import http.server,http.client,ipaddress,json,os,re,socketserver,ssl,threading,time,urllib.parse
 from envelope_receiver import LocalJmap,receive,MAX_TOTAL,MAX_MANIFEST
-import sqlite3,imaplib
+import sqlite3,imaplib,stat
+import local_imap_append as imap
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
-READ={"Email/get","Email/query","Mailbox/get"}
+READ={"Email/query","Mailbox/get"}
 MAX_JSON=256*1024
 MAX_BLOB=128*1024*1024
 def check(x):
@@ -85,15 +86,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.command=="GET":
                 check(not self.headers.get_all("Content-Length",[]) or self.headers["Content-Length"]=="0")
                 if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)
-                else:
-                    m=re.fullmatch(r"/jmap/download/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/[A-Za-z0-9_.-]+",path)
-                    check(m and m.group(1)==LocalJmap(cfg,auths[0]).aid)
-                    check(not url.query or url.query in ("type=message%2Frfc822","accept=message%2Frfc822"))
+                else:raise ValueError("raw downloads prohibited in v2 gateway")
             elif self.command=="POST":
                 check(not url.query and len(self.headers.get_all("Content-Length",[]))==1 and self.headers["Content-Length"].isdigit())
                 length=int(self.headers["Content-Length"]);typ=self.headers.get("Content-Type")
                 if path=="/migration/envelope":
-                    check(typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
+                    check(time.time()<cfg["work_until"] and typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
                     client=LocalJmap(cfg,auths[0])
                     self.server.reserve_envelope(client.aid,length)
                     try:
@@ -144,10 +142,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if backend:backend.close()
 
 def main():
-    cfg=json.load(open("/run/migration/config.json"))
-    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port","imap_host","imap_port","account_usernames","imap_leaf_sha256"})
+    fd=os.open("/run/migration/config.json",os.O_RDONLY|os.O_NOFOLLOW)
+    with os.fdopen(fd) as f:
+        st=os.fstat(f.fileno());check(stat.S_ISREG(st.st_mode) and st.st_size<=65536)
+        if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")!="true":check(st.st_uid==os.geteuid() and st.st_mode&0o077==0)
+        cfg=json.load(f)
+    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port","imap_host","imap_port","account_usernames","imap_leaf_sha256","protocol_version","append_workers","rate_budget","work_until","drain_until"})
     for name in ("source_ip","backend_ip"):check(ipaddress.ip_address(cfg[name]).version==4)
-    check(0<cfg["expires"]-time.time()<=3*3600 and 1024<=cfg["port"]<=65535)
+    now=time.time();check(now<cfg["work_until"]<=now+45*60 and cfg["work_until"]<cfg["drain_until"]<=cfg["work_until"]+15*60 and cfg["drain_until"]<cfg["expires"]<=now+90*60 and 1024<=cfg["port"]<=65535)
+    check(len(cfg["accounts"])==2 and len(set(cfg["accounts"]))==2)
+    imap.configure_profile(cfg)
     check(cfg["accounts"] and all(re.fullmatch(r"[A-Za-z0-9_-]+",x) for x in cfg["accounts"]))
     check(set(cfg["account_usernames"])==set(cfg["accounts"]) and 1<=cfg["imap_port"]<=65535)
     check(re.fullmatch(r"[A-Za-z0-9.-]+",cfg["imap_host"]) is not None and re.fullmatch(r"[a-f0-9]{64}",cfg["imap_leaf_sha256"]))

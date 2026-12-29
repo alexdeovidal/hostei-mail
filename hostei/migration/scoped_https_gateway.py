@@ -4,6 +4,8 @@ backend peer, explicitly pinned TLS cert and operator-reviewed root config.
 Never logs headers, tokens, paths, messages, account identifiers or response bodies.
 """
 import http.server,http.client,ipaddress,json,os,re,socketserver,ssl,threading,time,urllib.parse
+from envelope_receiver import LocalJmap,receive,MAX_TOTAL,MAX_MANIFEST
+import sqlite3
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
 READ={"Email/get","Email/query","Mailbox/get"}
@@ -45,6 +47,7 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
     def __init__(self,addr,config):
         self.cfg=config
         self.slots=threading.BoundedSemaphore(4)
+        self.envelope_slot=threading.Lock()
         super().__init__(addr,Handler)
         self.timeout=1
     def process_request(self,request,addr):
@@ -91,6 +94,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif self.command=="POST":
                 check(not url.query and len(self.headers.get_all("Content-Length",[]))==1 and self.headers["Content-Length"].isdigit())
                 length=int(self.headers["Content-Length"]);typ=self.headers.get("Content-Type")
+                if path=="/migration/envelope":
+                    check(typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
+                    check(self.server.envelope_slot.acquire(blocking=False))
+                    try:
+                        client=LocalJmap(cfg,auths[0]);db=sqlite3.connect("/run/migration-ledger/receipts.sqlite",timeout=15)
+                        try: results=receive(self.rfile,length,client,db)
+                        finally:db.close()
+                        response=json.dumps({"verified":results},separators=(",",":")).encode()
+                        self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
+                    finally:self.server.envelope_slot.release()
                 if path=="/jmap/":
                     check(0<length<=MAX_JSON and typ=="application/json")
                     body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,cfg["accounts"])
@@ -123,7 +136,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b)
         except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,json.JSONDecodeError):
             self.denied()
-        except (OSError,http.client.HTTPException):
+        except (OSError,http.client.HTTPException,sqlite3.Error):
             self.close_connection=True
         finally:
             if backend:backend.close()

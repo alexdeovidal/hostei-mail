@@ -88,7 +88,7 @@ def main():
             check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"cross-account blob path allowed")
             probe="import ssl,http.client\\ntry:\\n c=http.client.HTTPSConnection('"+GATE+"',8443,timeout=4,context=ssl.create_default_context(cafile='/cert')); c.request('GET','/jmap/session',headers={'Host':'mail.example.org:8443','Authorization':'Bearer API_fake','X-Forwarded-For':'"+SOURCE+"'}); r=c.getresponse(); assert r.status==403; print('OUTSIDER_DENIED_HTTP')\\nexcept (ssl.SSLError,ConnectionResetError,http.client.RemoteDisconnected,BrokenPipeError): print('OUTSIDER_DENIED_TLS')"
             result=subprocess.run(["docker","run","--rm","--network",NETWORK,"--ip","172.28.199.4","-v",str(p/"tls.crt")+":/cert:ro",image,"python","-c",probe],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            check(result.returncode==0 and result.stdout.strip() in (b"OUTSIDER_DENIED_TLS",b"OUTSIDER_DENIED_HTTP"),"unexpected outsider outcome")
+            if result.returncode!=0:print("SYNTHETIC_OUTSIDER_ERROR",result.returncode,result.stderr.decode(errors="replace")[-1000:]);\n            check(result.returncode==0 and result.stdout.strip() in (b"OUTSIDER_DENIED_TLS",b"OUTSIDER_DENIED_HTTP"),"unexpected outsider outcome")
             print("PASS exact engine: isolated gateway peer, TLS CA verification, wire readback, denied other peer, spoofed forwarding header, cross-account, admin, send and destroy")
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")

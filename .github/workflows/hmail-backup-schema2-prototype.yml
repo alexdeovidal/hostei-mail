@@ -1,7 +1,7 @@
 name: Hmail schema2 synthetic prototype
 on:
   push:
-    branches: [hmail-backup-schema2-prototype]
+    branches: [hmail-backup-schema2-prototype, hmail-backup-schema2-resume]
 permissions:
   contents: read
 jobs:

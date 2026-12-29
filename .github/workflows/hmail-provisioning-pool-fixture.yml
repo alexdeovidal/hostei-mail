@@ -1,0 +1,19 @@
+name: Hmail provisioning pool synthetic
+on:
+  push:
+    branches: [hmail-backup-schema2-resume]
+    paths:
+      - 'hostei/production/provisioning_pool_mock.py'
+      - 'hostei/production/test_provisioning_pool_mock.py'
+      - 'hostei/production/HMAIL-PROVISIONAMENTO-CONTROL-PLANE.md'
+      - '.github/workflows/hmail-provisioning-pool-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: python3 -m py_compile hostei/production/provisioning_pool_mock.py hostei/production/test_provisioning_pool_mock.py
+      - run: python3 hostei/production/test_provisioning_pool_mock.py

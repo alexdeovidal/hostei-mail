@@ -129,13 +129,16 @@ describe('lite build helpers', () => {
 
   it('includes the Hostei assets and source only in a Hostei visual build', () => {
     const config = buildLiteConfig({ NEXT_PUBLIC_HOSTEI_VISUAL: '1', LITE_APP_NAME: 'Hostei Mail' });
+    expect(config.appName).toBe('Hmail');
     expect(config.appLogoLightUrl).toBe('/branding/Hostei_Mark.svg');
     expect(config.appLogoDarkUrl).toBe('/branding/Hostei_Mark.svg');
-    expect(config.loginLogoLightUrl).toBe('/branding/Hostei_Mark.svg');
-    expect(config.loginLogoDarkUrl).toBe('/branding/Hostei_Mark.svg');
-    expect(config.sourceCodeUrl).toContain('/alexdeovidal/hostei-mail/tree/hostei-visual');
+    expect(config.loginLogoLightUrl).toBe('/branding/Hmail_Wordmark_Light.svg');
+    expect(config.loginLogoDarkUrl).toBe('/branding/Hmail_Wordmark_Dark.svg');
+    expect(config.sourceCodeUrl).toContain('/alexdeovidal/hostei-mail/tree/hmail-branding');
     expect(buildLiteConfig({})).not.toHaveProperty('appLogoLightUrl');
     const manifest = buildManifest({ appName: 'Hostei Mail', hosteiVisual: true, basePath: '/mail' });
+    expect(manifest.name).toBe('Hmail');
+    expect(manifest.short_name).toBe('Hmail');
     expect(manifest.icons[0].src).toBe('/mail/branding/Hostei_Icon_192.png');
   });
 

@@ -1,0 +1,19 @@
+name: Hostei protected stop marker and boundary drain
+on:
+  push:
+    branches: [hostei-imap-stop-operator-lab]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Synthetic stop marker and scheduler contracts only
+        run: |
+          set -euo pipefail
+          cd hostei/migration
+          python3 -m py_compile window_root_adapter.py test_stop_marker.py dual_window_scheduler.py
+          python3 -m unittest -v test_stop_marker.py
+          python3 dual_window_scheduler_ci.py

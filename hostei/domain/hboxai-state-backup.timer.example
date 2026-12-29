@@ -1,0 +1,11 @@
+# CANDIDATE ONLY — separate from the motor's existing backup timer.
+[Unit]
+Description=Daily HBox AI local-state backup
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+Persistent=true
+RandomizedDelaySec=90
+AccuracySec=1min
+Unit=hboxai-state-backup.service
+[Install]
+WantedBy=timers.target

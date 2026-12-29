@@ -4,7 +4,6 @@ a reviewed production wrapper must pin the root, domain, HTTPS peer and accounts
 """
 import datetime, hashlib, json, os, sqlite3, time
 from source_stream_contract import BLOCK, LIMIT, open_path, verify_meta, require
-from jmap_stream_ci import guard_path
 
 class DigestReader:
     def __init__(self,f,size):

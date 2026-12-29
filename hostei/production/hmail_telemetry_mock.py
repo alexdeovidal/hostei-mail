@@ -168,12 +168,13 @@ class TelemetryStore:
             p=json.loads(row[1])["payload"]
             if b.kind=="backup":
                 state="VERIFICAÇÃO_PENDENTE"
-                if p["status"]=="FULL_RESTORE_VERIFIED" and stamp(p["retention_until_utc"])>=when:
+                if stamp(p["retention_until_utc"])<when:state="RETENÇÃO_EXPIRADA"
+                elif when-stamp(p["checkpoint_utc"])>timedelta(hours=36):state="CHECKPOINT_ATRASADO"
+                elif p["status"]=="FULL_RESTORE_VERIFIED":
                     state="RESTORE_VERIFICADO"
                 elif p["status"] in ("CHAIN_VERIFIED_INCREMENTAL","REMOTE_CLOSURE_VERIFIED_PENDING_NATIVE_RESTORE"):
                     state="INTEGRIDADE_VERIFICADA_RESTORE_PENDENTE"
                 elif p["status"]=="FAILED":state="FALHA"
-                elif stamp(p["retention_until_utc"])<when:state="RETENÇÃO_EXPIRADA"
                 p={**p,"display_state":state}
             d["signals"][b.kind]={"state":"ATUAL","observed":row[0],"data":p}
         return result

@@ -51,3 +51,61 @@ jobs:
             echo "Duplicate launch should fail"; exit 1
           fi
           sudo env HOSTEI_SYNTHETIC_FIXTURE=true /usr/bin/python3 "$script" verify "$root"
+      - name: Validate durable named service and absolute UTC persistent timer (synthetic)
+        run: |
+          set -euo pipefail
+          id="hostei-autonomy-ci-static-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          root="/var/tmp/$id"
+          script="$GITHUB_WORKSPACE/hostei/migration/autonomous_systemd_fixture.py"
+          sudo install -d -m 0700 "$root"
+          cleanup() {
+            sudo systemctl disable --now "$id-expiry.timer" >/dev/null 2>&1 || true
+            sudo rm -f "/etc/systemd/system/$id-expiry.timer" "/etc/systemd/system/$id-expiry.service" "/etc/systemd/system/$id-worker.service"
+            sudo systemctl daemon-reload
+          }
+          trap cleanup EXIT
+          deadline="$(date -u -d '+12 seconds' '+%Y-%m-%d %H:%M:%S UTC')"
+          for mode in worker rollback; do
+            name="$id-worker"
+            test "$mode" != rollback || name="$id-expiry"
+            cat <<EOF | sudo tee "/etc/systemd/system/$name.service" >/dev/null
+          [Unit]
+          Description=Disposable synthetic migration fixture
+          [Service]
+          Type=exec
+          Restart=no
+          UMask=0077
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          PrivateTmp=yes
+          ReadWritePaths=$root
+          RuntimeMaxSec=30
+          Environment=HOSTEI_SYNTHETIC_FIXTURE=true
+          ExecStart=/usr/bin/python3 $script $mode $root
+          EOF
+          done
+          cat <<EOF | sudo tee "/etc/systemd/system/$id-expiry.timer" >/dev/null
+          [Unit]
+          Description=Disposable independent absolute expiration
+          [Timer]
+          OnCalendar=$deadline
+          Persistent=true
+          AccuracySec=1s
+          Unit=$id-expiry.service
+          [Install]
+          WantedBy=timers.target
+          EOF
+          sudo systemd-analyze verify "/etc/systemd/system/$id-worker.service" "/etc/systemd/system/$id-expiry.service" "/etc/systemd/system/$id-expiry.timer"
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now "$id-expiry.timer"
+          sudo systemctl is-active "$id-expiry.timer"
+          test "$(sudo systemctl show "$id-expiry.timer" -p Persistent --value)" = yes
+          sudo systemctl start "$id-worker.service"
+          for i in $(seq 1 30); do
+            if sudo test -f "$root/synthetic-rollback-012345.intent"; then break; fi
+            sleep 1
+          done
+          test "$(sudo systemctl show "$id-worker.service" -p ExecMainStatus --value)" = 29
+          test "$(sudo systemctl show "$id-worker.service" -p NRestarts --value)" = 0
+          sudo env HOSTEI_SYNTHETIC_FIXTURE=true /usr/bin/python3 "$script" verify "$root"
+          echo "PERSISTENT_ABSOLUTE_UTC_TIMER_AND_NAMED_SERVICE_PASS"

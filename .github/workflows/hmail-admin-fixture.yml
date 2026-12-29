@@ -7,6 +7,7 @@ on:
       - 'hostei/production/test_hmail_admin_mock.py'
       - 'hostei/production/provisioning_pool_mock.py'
       - 'hostei/production/HMAIL-ADMIN-CONTROL-PLANE.md'
+      - 'hostei/production/render_hmail_admin_fixture.py'
       - '.github/workflows/hmail-admin-fixture.yml'
 permissions:
   contents: read
@@ -19,3 +20,17 @@ jobs:
       - run: python3 -m py_compile hostei/production/hmail_admin_mock.py hostei/production/test_hmail_admin_mock.py
       - run: python3 hostei/production/test_hmail_admin_mock.py
       - run: python3 hostei/production/test_provisioning_pool_mock.py
+  visual_fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: python3 -m venv /tmp/hmail-admin-visual-venv
+      - run: /tmp/hmail-admin-visual-venv/bin/pip install playwright==1.56.0
+      - run: /tmp/hmail-admin-visual-venv/bin/python hostei/production/render_hmail_admin_fixture.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hmail-admin-fixture-preview
+          path: ${{ runner.temp }}/hmail-admin-screens/*.png
+          if-no-files-found: error
+          retention-days: 7

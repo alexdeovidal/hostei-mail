@@ -7,6 +7,7 @@ from source_stream_contract import require
 from envelope_job import private_read
 from dual_window_scheduler import POLICY,run
 from window_root_adapter import PinnedV2,RootLane,load,stop_marker
+from window_job import protected_db
 from window_health import verify_health
 
 class LeafPinnedV2(PinnedV2):
@@ -77,13 +78,64 @@ class DurableWindow:
         self.write({"event":"finished","result":result,"stopReason":reason,"independentCleanupRequired":result["status"]=="CLEANUP_UNCONFIRMED"})
     def close(self):os.close(self.fd)
 
+def persistent_parent(path):
+    p=pathlib.Path(path).parent
+    require(p.is_absolute() and p.resolve()==p and not any(p==q or q in p.parents for q in map(pathlib.Path,("/tmp","/dev/shm","/run"))),"checkpoint must survive reboot")
+    s=p.stat();require(stat.S_ISDIR(s.st_mode) and s.st_uid==os.geteuid() and not s.st_mode&0o077,"private persistent checkpoint parent")
+    mounts=[]
+    for line in pathlib.Path("/proc/self/mountinfo").read_text().splitlines():
+        left,right=line.split(" - ",1);mount=left.split()[4]
+        mount=re.sub(r"\\([0-7]{3})",lambda m:chr(int(m.group(1),8)),mount)
+        q=pathlib.Path(mount)
+        if p==q or q in p.parents:mounts.append((len(q.parts),right.split()[0]))
+    require(mounts,"ledger filesystem unknown")
+    depth=max(x[0] for x in mounts)
+    require(all(fs not in ("tmpfs","ramfs","devtmpfs") for n,fs in mounts if n==depth),"nonpersistent ledger filesystem")
+    return p
+
+def private_digest(path):
+    p=pathlib.Path(path)
+    require(p.is_absolute() and p.resolve()==p,"absolute ledger")
+    # A source operator must checkpoint/close SQLite before making the exact
+    # copy. Any nonempty WAL/rollback journal or symlink fails closed.
+    for suffix in ("-wal","-journal"):
+        q=pathlib.Path(str(p)+suffix)
+        try:
+            st=q.lstat();require(stat.S_ISREG(st.st_mode) and st.st_size==0,"uncheckpointed ledger")
+        except FileNotFoundError:pass
+    fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        s=os.fstat(fd);require(stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid() and not s.st_mode&0o077,"private ledger")
+        h=hashlib.sha256()
+        while True:
+            b=os.read(fd,1024*1024)
+            if not b:break
+            h.update(b)
+        t=os.fstat(fd);require((s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns)==(t.st_dev,t.st_ino,t.st_size,t.st_mtime_ns),"ledger changed while reading")
+        return h.digest()
+    finally:os.close(fd)
+
+def base_copy(c):
+    old,staged=c["originalJournal"],c["stagedJournal"]
+    a,b=os.stat(old),os.stat(staged)
+    require((a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino),"separate staged copy")
+    parent=persistent_parent(staged)
+    for path in (old,staged):
+        db=protected_db(path)
+        try:require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)],"ledger integrity")
+        finally:db.close()
+    digest=private_digest(old)
+    require(digest==private_digest(staged),"staged journal is not exact checkpoint copy")
+    return parent,digest
+
 def execute_automated(config_path,approved_policy_path):
     c=load(config_path)
     a=json.loads(private_read(approved_policy_path,8192))
     require(set(a)=={"windowId","leafSha256","caps"} and a["windowId"]==c["windowId"] and re.fullmatch(r"[0-9a-f]{64}",a["leafSha256"]),"approval window/leaf")
     cap=a["caps"];require(type(cap)==dict and set(cap)=={"max_messages","max_bytes"} and all(type(v)==int and 0<v<=POLICY[k] for k,v in cap.items()),"explicit cap")
     # O_EXCL launch marker persists even on crash, no automated same-window retry.
-    with_scope=DurableWindow(pathlib.Path(c["rollbackArmedEvidence"]).parent,c["windowId"],cap)
+    parent,base_digest=base_copy(c)
+    with_scope=DurableWindow(parent,c["windowId"],cap)
     try:
         factory=functools.partial(LeafPinnedV2,leaf_sha=a["leafSha256"])
         monitors=[]
@@ -100,6 +152,7 @@ def execute_automated(config_path,approved_policy_path):
                 return e=={"windowId":c["windowId"],"allKeysRevoked":True,"gatewayAbsent":True,"portClosed":True,"rulesRemoved":True,"motorUnchanged":True}
             except (OSError,ValueError):return False
         result=run([lambda lane=lane:RootLane(c,lane,client_class=factory) for lane in c["lanes"]],policy=pol,cleanup=cleanup,stop_requested=gate,checkpoint=with_scope.checkpoint)
+        require(private_digest(c["originalJournal"])==base_digest,"original ledger changed; halt and audit")
         with_scope.final(result,gate.reason)
         return result
     finally:with_scope.close()

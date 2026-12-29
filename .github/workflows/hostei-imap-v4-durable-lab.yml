@@ -1,0 +1,38 @@
+name: Hostei v4 persistent operator launcher and original ledger gate
+on:
+  push:
+    branches: [hostei-imap-v4-durable-lab]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+      - name: Exact stress-qualified gateway, scheduler and transfer primitives
+        run: |
+          set -euo pipefail
+          git diff --exit-code 90041521f56f25141634cb20d21c9440158e82cd HEAD -- hostei/migration/scoped_https_gateway.py hostei/migration/window_health.py hostei/migration/dual_window_scheduler.py hostei/migration/envelope_receiver.py hostei/migration/envelope_sender.py hostei/migration/local_imap_append.py hostei/migration/window_root_adapter.py hostei/migration/gateway_memory.py hostei/migration/pinned_https_jmap.py
+          cd hostei/migration
+          python3 -m py_compile automated_window.py test_automated_window.py test_leaf_pin_v4.py
+          python3 -m unittest -v test_leaf_pin_v4.py test_automated_window.py test_gateway_memory.py test_stop_marker.py test_pending_uid_proof.py test_folder_fidelity_plan.py
+          python3 dual_window_scheduler_ci.py
+      - name: Source-only correction artifact
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/hostei-v4-durable-source"
+          mkdir -p "$d/code" "$d/docs"
+          cp hostei/migration/automated_window.py "$d/code/"
+          cp hostei/migration/AUTOMATED-WINDOW.md "$d/docs/"
+          git rev-parse HEAD > "$d/COMMIT"
+          printf '%s\n' 90041521f56f25141634cb20d21c9440158e82cd > "$d/GATEWAY_STRESS_HEAD"
+          (cd "$d"; sha256sum code/automated_window.py docs/AUTOMATED-WINDOW.md COMMIT GATEWAY_STRESS_HEAD > SHA256SUMS; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-v4-durable-source
+          path: ${{ runner.temp }}/hostei-v4-durable-source/
+          retention-days: 2
+          if-no-files-found: error

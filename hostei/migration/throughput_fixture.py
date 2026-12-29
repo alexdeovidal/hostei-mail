@@ -1,5 +1,5 @@
 """Synthetic-only real Maildir throughput fixture. No live hosts or credentials."""
-import base64, collections, hashlib, os, pathlib, random, sqlite3, time
+import json, base64, collections, hashlib, os, pathlib, random, sqlite3, time
 from concurrent.futures import ThreadPoolExecutor
 from source_stream_contract import Source
 from indexed_jmap_runner import schema
@@ -99,10 +99,23 @@ def benchmark(p,alice,bob,c,cb,docker,total):
             rows=admin.call("Mailbox/get",{"ids":list(expected)})["list"]
             check({r["id"]:r["isSubscribed"] for r in rows}==expected,"folders/subscriptions")
         lanes=[]
-        def factory(account,client,box):
-            lane=FixtureLane(p,account,client,box,total//rounds//2);lanes.append(lane);return lane
+        def factory(account,client,box,amount):
+            lane=FixtureLane(p,account,client,box,amount);lanes.append(lane);return lane
         # Outer fixture independently revokes keys after both rounds.
-        out=run([lambda:factory(names[0],c,maps[0]),lambda:factory(names[1],cb,maps[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes))
+        from automated_window import BoundaryHealth,DurableWindow
+        status=json.loads(c.request("GET","/migration/status"))
+        gate=BoundaryHealth(lambda:json.loads(c.request("GET","/migration/status")),status["workUntil"],status["expires"])
+        d=p/("checkpoints-"+str(round_no));d.mkdir(mode=0o700)
+        cap={"max_messages":POLICY["max_messages"],"max_bytes":POLICY["max_bytes"]}
+        cp=DurableWindow(d,"synthetic-asymmetric-"+str(round_no),cap)
+        # unequal 34-message difference ensures non-padded tail; each lane exact.
+        half=total//rounds//2;amounts=[half-17,half+17]
+        try:
+            out=run([lambda:factory(names[0],c,maps[0],amounts[0]),lambda:factory(names[1],cb,maps[1],amounts[1])],cleanup=lambda d:len(lanes)==2 and all(l.closed for l in lanes),stop_requested=gate,checkpoint=cp.checkpoint)
+            cp.final(out,gate.reason)
+        finally:cp.close()
+        check(out["counts"]==amounts and cp.prev["verified"]==sum(amounts) and not gate.stopped,"asymmetric tail or checkpoint failed")
+        print("PASS actual automatic health boundaries and durable asymmetric tail",out["counts"],flush=True)
         check(out["status"]=="INDEX_END_OR_BUDGET" and out["verified"]==total//rounds and out["errors"]==0,"scheduler exact workload")
         aggregate+=out["verified"];bytes_total+=out["bytes"];waves+=out["waves"]
         print("MEMORY_STRESS_ROUND_VERIFIED",round_no,aggregate,bytes_total,waves,flush=True)

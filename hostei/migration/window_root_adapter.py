@@ -52,7 +52,7 @@ def load(path):
     return c
 
 class RootLane:
-    def __init__(self,c,lane):
+    def __init__(self,c,lane,client_class=PinnedV2):
         self.c=c;self.l=lane;self.account=lane["account"];self.cursor=0
         self.src=WindowSource({"domain":c["domain"],"account":self.account,"root":c["root"],"index":c["index"]})
         self.j=protected_db(c["stagedJournal"],True);schema(self.j);uid_schema(self.j)
@@ -64,7 +64,7 @@ class RootLane:
             fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             t=json.loads(private_read(lane["tokenFile"],4096));require(set(t)=={"id","secret"} and t["id"]==lane["accountId"],"token exact account")
             self.ref=private_read(c["refKey"],32);require(len(self.ref)==32,"reference key")
-            self.client=PinnedV2(c["hostname"],c["port"],c["peer"],c["ca"],t["id"],t["secret"])
+            self.client=client_class(c["hostname"],c["port"],c["peer"],c["ca"],t["id"],t["secret"])
         except BaseException:
             os.close(self.lock);self.j.close();self.src.db.close();raise
     def preflight(self):

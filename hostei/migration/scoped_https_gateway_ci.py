@@ -80,7 +80,7 @@ def main():
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(pathlib.Path(__file__).with_name("window_health.py").resolve())+":/window_health.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
             from cgroup_stress_probe import Probe
             memory_probe=Probe("hostei-fixture-gateway")
             last=None
@@ -89,6 +89,17 @@ def main():
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
                 except (OSError,http.client.HTTPException) as e:last=e;time.sleep(1)
             else:raise RuntimeError("gateway failed to start")
+            from window_health import verify_health
+            status=json.loads(c.request("GET","/migration/status"))
+            check(verify_health(status,base_time+2700,base_time+5400,time.time())>0,"live synthetic telemetry")
+            check(c.bad("/migration/status?account=other")==403,"status query accepted")
+            check(c.bad("/migration/status",b"{}")==403,"status POST accepted")
+            bad=c.conn()
+            try:
+                bad.request("GET","/migration/status",headers={"Host":"mail.example.org:8443","Authorization":"Bearer API_invalid"})
+                r=bad.getresponse();r.read();check(r.status==403,"unauthenticated status accepted")
+            finally:bad.close()
+            print("PASS same scoped token health endpoint; query, POST, invalid token refused")
             probe_pin="import ssl,sys; sys.path.insert(0,\x27/\x27); from local_imap_append import PinnedImap; ctx=ssl.create_default_context(cafile=\x27/run/migration/imap-ca.pem\x27); PinnedImap(\x27mail.example.org\x27,\x27"+BACKEND+"\x27,993,ctx,\x270\x27*64)"
             wrong_pin=subprocess.run(["docker","exec","hostei-fixture-gateway","python","-c",probe_pin],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             check(wrong_pin.returncode!=0 and b"local IMAP migration rejected" in wrong_pin.stderr,"wrong backend leaf accepted")
@@ -190,7 +201,7 @@ def main():
             check(envelope([(501,b"Subject: wrong account\r\n\r\nfixture")],bob.aid,False,bf,c)[0]==403,"alice token accepted bob payload")
             check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"alice token accepted bob download")
             print("PASS two authenticated accounts simultaneously, same-account exclusivity, total payload budget and cross-account negative tests")
-            probe="import ssl,http.client\ntry:\n c=http.client.HTTPSConnection('"+GATE+"',8443,timeout=4,context=ssl.create_default_context(cafile='/cert')); c.request('GET','/jmap/session',headers={'Host':'mail.example.org:8443','Authorization':'Bearer API_fake','X-Forwarded-For':'"+SOURCE+"'}); r=c.getresponse(); assert r.status==403; print('OUTSIDER_DENIED_HTTP')\nexcept (ssl.SSLError,ConnectionResetError,http.client.RemoteDisconnected,BrokenPipeError): print('OUTSIDER_DENIED_TLS')"
+            probe="import ssl,http.client\ntry:\n c=http.client.HTTPSConnection('"+GATE+"',8443,timeout=4,context=ssl.create_default_context(cafile='/cert')); c.request('GET','/migration/status',headers={'Host':'mail.example.org:8443','Authorization':'Bearer API_fake','X-Forwarded-For':'"+SOURCE+"'}); r=c.getresponse(); assert r.status==403; print('OUTSIDER_DENIED_HTTP')\nexcept (ssl.SSLError,ConnectionResetError,http.client.RemoteDisconnected,BrokenPipeError): print('OUTSIDER_DENIED_TLS')"
             result=subprocess.run(["docker","run","--rm","--network",NETWORK,"--ip","172.28.199.4","-v",str(p/"tls.crt")+":/cert:ro",image,"python","-c",probe],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             if result.returncode!=0:print("SYNTHETIC_OUTSIDER_ERROR",result.returncode,result.stderr.decode(errors="replace")[-1000:])
             check(result.returncode==0 and result.stdout.strip() in (b"OUTSIDER_DENIED_TLS",b"OUTSIDER_DENIED_HTTP"),"unexpected outsider outcome")
@@ -284,12 +295,43 @@ print('PASS_READ_ONLY_IMAP_SCOPE')
             check(result.returncode==0 and b"PASS_READ_ONLY_IMAP_SCOPE" in result.stdout,"expanded readback credential permits mutation or no read-only scope")
             check(not any(x["name"]=="forbidden-new-folder" for x in alice.call("Mailbox/get",{})["list"]),"forbidden folder created")
             print("PASS actual scoped IMAP read-only mutation denials",flush=True)
+            # Deliberate synthetic cgroup pressure after normal stress and
+            # negative tests. No OOM: reserve bounded bytes to ~180MiB, then
+            # confirm sticky STOP and rejection of entirely new envelope.
+            print("NORMAL_STRESS_CGROUP_PEAK",docker("exec","hostei-fixture-gateway","cat","/sys/fs/cgroup/memory.peak"),flush=True)
+            pressure_code="""import pathlib,time
+p=pathlib.Path('/sys/fs/cgroup/memory.current')
+n=180*1024*1024-int(p.read_text())
+assert 0<n<180*1024*1024
+b=bytearray(n)
+for k in range(0,n,4096):b[k]=1
+print('SYNTHETIC_PRESSURE_ALLOCATED',flush=True)
+time.sleep(7)
+"""
+            pressure=subprocess.Popen(["docker","exec","hostei-fixture-gateway","python","-c",pressure_code],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                check(pressure.stdout.readline().strip()==b"SYNTHETIC_PRESSURE_ALLOCATED","pressure fixture allocation failed")
+                stopped=False
+                for _ in range(10):
+                    hs=json.loads(c.request("GET","/migration/status"))
+                    if hs["stop"] is True:
+                        check(hs["highStreak"]>=2 and hs["events"]["max"]==hs["events"]["oom"]==hs["events"]["oom_kill"]==0,"unexpected pressure reason")
+                        stopped=True;break
+                    time.sleep(.5)
+                check(stopped,"sticky gateway cgroup stop not observed")
+                check(envelope([(900003,data)],box=fault)[0]==403,"new envelope admitted after memory stop")
+                check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"new message after STOP")
+            finally:
+                _,err=pressure.communicate(timeout=20)
+                check(pressure.returncode==0,"pressure fixture failed")
+            check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"STOP cleared after memory release")
+            print("PASS actual gateway cgroup pressure two samples, sticky stop, new APPEND denied, no OOM",flush=True)
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
             check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
             for _ in range(30):
-                if c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403):break
+                if c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403) and c.bad("/migration/status") in (401,403) and cb.bad("/migration/status") in (401,403):break
                 time.sleep(1)
             else:raise RuntimeError("revoked API keys still accepted")
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)

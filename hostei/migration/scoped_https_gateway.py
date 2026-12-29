@@ -8,6 +8,7 @@ from envelope_receiver import LocalJmap,receive,MAX_TOTAL,MAX_MANIFEST
 import sqlite3,imaplib,stat
 import local_imap_append as imap
 from gateway_memory import admit_envelope,release_allocator
+from window_health import WindowHealth
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
 READ={"Email/query","Mailbox/get"}
@@ -41,12 +42,20 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         self.envelope_mutex=threading.Lock()
         self.envelopes={}
         self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
+        self.health=None
         super().__init__(addr,Handler)
         self.timeout=1
+        if os.getenv('HOSTEI_WINDOW_HEALTH')=='true':
+            check(os.getenv('HOSTEI_MEMORY_GUARD')=='true')
+            self.health=WindowHealth(config['work_until'],config['expires']);self.health.start()
+    def server_close(self):
+        if self.health is not None:self.health.close()
+        super().server_close()
     def reserve_envelope(self,aid,length):
         with self.envelope_mutex:
             check(aid not in self.envelopes and len(self.envelopes)<2)
             check(sum(self.envelopes.values())+length<=self.envelope_budget)
+            if self.health is not None:self.health.admit()
             admit_envelope(length)
             self.envelopes[aid]=length
     def release_envelope(self,aid):
@@ -91,6 +100,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path=url.path;check(".." not in path and "%" not in path);typ=None;body=None;length=0
             if self.command=="GET":
                 check(not self.headers.get_all("Content-Length",[]) or self.headers["Content-Length"]=="0")
+                if path=="/migration/status":
+                    check(not url.query and self.server.health is not None)
+                    LocalJmap(cfg,auths[0]) # same exact account authentication, never proxy arbitrary request
+                    response=json.dumps(self.server.health.status(),separators=(",",":")).encode()
+                    self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
                 if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)
                 else:raise ValueError("raw downloads prohibited in v2 gateway")
             elif self.command=="POST":

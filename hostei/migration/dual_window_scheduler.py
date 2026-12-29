@@ -46,7 +46,7 @@ def bounded_plan(source,j,account,boxes,custom,cursor,max_count,max_bytes):
         chosen.append(rid);used+=size;last=rid
     return {"ids":chosen,"bytes":used,"next_cursor":last,"deferred":deferred,"end":not rows}
 
-def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None,stop_requested=lambda:False):
+def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None,stop_requested=lambda:False,checkpoint=lambda _:None):
     validate_policy(policy);require(len(factories)==2 and cleanup is not None,"exactly two lane factories and cleanup callback")
     start=clock();work_end=start+policy["work_seconds"];drain_end=work_end+policy["drain_seconds"]
     pools=[ThreadPoolExecutor(max_workers=1) for _ in factories]
@@ -103,6 +103,7 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None,stop_requested
                 except BaseException:failure=True;errors+=1
             if failure:status="RECONCILE_PENDING";break
             wave+=1
+            checkpoint({"wave":wave,"verified":count,"bytes":total,"counts":list(counts),"bytes_by_lane":list(bytes_by)})
         else:status="WINDOW_LIMIT"
     except BaseException:
         status="RECONCILE_PENDING";errors+=1
@@ -114,7 +115,8 @@ def run(factories,policy=POLICY,clock=time.monotonic,cleanup=None,stop_requested
             try:p.submit(l.reconcile_and_close,drain_end).result()
             except BaseException:errors+=1;status="RECONCILE_PENDING"
         for p in pools:p.shutdown(wait=True)
+        transfer_status=status
         try:
             require(cleanup(drain_end),"cleanup not independently confirmed")
         except BaseException:errors+=1;status="CLEANUP_UNCONFIRMED"
-    return {"status":status,"verified":count,"bytes":total,"counts":counts,"bytes_by_lane":bytes_by,"waves":wave,"errors":errors}
+    return {"status":status,"transferStatus":transfer_status,"verified":count,"bytes":total,"counts":counts,"bytes_by_lane":bytes_by,"waves":wave,"errors":errors}

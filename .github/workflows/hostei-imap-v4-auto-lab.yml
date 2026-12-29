@@ -1,0 +1,197 @@
+name: Hostei v4 automatic guard, durable checkpoints, asymmetric tails
+on:
+  push:
+    branches: [hostei-imap-v4-auto-lab]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - workers: 8
+            total: 10240
+            multi: "false"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18101322540
+          run-id: 52418965803
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hostei-migration-hardened-download
+          skip-decompress: true
+      - name: Exact hardened artifact
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/hostei-migration-hardened"
+          mkdir "$p"
+          mapfile -t zips < <(find "$RUNNER_TEMP/hostei-migration-hardened-download" -type f -name '*.zip')
+          test "${#zips[@]}" = 1
+          printf '%s  %s\n' c1f2ec3edebf16b369eba7c964eff5ca4c78a3418195d0720d7055cacbd82b92 "${zips[0]}" | sha256sum -c -
+          unzip -q "${zips[0]}" -d "$p"
+          (cd "$p"; printf '%s  %s\n' ce6e39485910388db8a82d85faa14471c714d2bb38fbe3c59de67fd55aa08464 SHA256SUMS | sha256sum -c -; sha256sum -c SHA256SUMS >/dev/null)
+          docker load -i "$p/images/hostei-motor.tar.gz"
+          test "$(docker image inspect hostei-stalwart:hardened-candidate --format '{{.Id}}')" = sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae
+          test -s "$p/evidence/selected-cargo-tree.txt"
+          test -s "$p/evidence/selected-feature-tree.txt"
+          for pkg in 'lz4_flex v0\.10\.0' 'rsa v0\.9\.10'; do
+            if grep -Eq "$pkg([[:space:]]|$)" "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt"; then
+              echo "$pkg PRESENTE na árvore Community; requer revisão"
+              grep -E "$pkg([[:space:]]|$)" "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt" || true
+            else
+              echo "$pkg AUSENTE nas duas árvores selecionadas; não suprime achados do lockfile."
+            fi
+          done
+          sha256sum "$p/evidence/selected-cargo-tree.txt" "$p/evidence/selected-feature-tree.txt"
+      - name: Verify unchanged transfer primitives (modified gateway requalified below)
+        run: |
+          set -euo pipefail
+          for p in gateway_memory.py:e421b133fd9becd5d8c202bb7f060369800c353c local_imap_append.py:ccb9d16a2f366c4286de3d56fc0f2d2f7ec80ac0 envelope_receiver.py:c9e52ec0119bbc6930f8b60383be174e9447ec1b envelope_sender.py:3ea48c03c7f71bdd0af67de3ce57a7112741fe29 receipt_v2.py:ba7d01039e73c3aa736f0c6a6d260f209a7ff049 source_stream_contract.py:f48b73be0b99a95dd7ef0766aa3f0ef109650e66 indexed_jmap_runner.py:396ec35ca18b390f44c6467e5866ea7778b480c2 pinned_https_jmap.py:3b1869035961cd5df83763c599e3584931fdf2dc window_job.py:9278e6ff1dfe2639877d29b5d89f3dfde6cb4060; do
+            f=${p%:*}; h=${p#*:}
+            test "$(git hash-object "hostei/migration/$f")" = "$h"
+            echo STRESS_BYTE_IDENTICAL "$f" "$h"
+          done
+      - name: Bootstrap synthetic mailboxes
+        env:
+          STALWART_URL: http://127.0.0.1:18080
+          STALWART_USER: admin
+          STALWART_PASSWORD: bootstrap-secret
+        run: |
+          set -euo pipefail
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          cli=integration/stalwart/stalwart-cli
+          docker network create hostei-migration-net
+          mkdir "$RUNNER_TEMP/stress-keys"
+          openssl rand -base64 -out "$RUNNER_TEMP/stress-keys/blob.key" 32
+          sudo chown 2000:2000 "$RUNNER_TEMP/stress-keys/blob.key"
+          sudo chmod 400 "$RUNNER_TEMP/stress-keys/blob.key"
+          docker run -d --name hostei-migration-dest --network hostei-migration-net --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --sysctl net.ipv4.ip_unprivileged_port_start=0 -p 127.0.0.1:18080:8080 -p 127.0.0.1:22025:587 -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret -v "$RUNNER_TEMP/stress-keys:/keys:ro" hostei-stalwart:hardened-candidate
+          wait_http() {
+            for i in $(seq 1 90); do
+              if curl -fsS -u admin:bootstrap-secret "$STALWART_URL/jmap/session" >/dev/null; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_http
+          "$cli" apply --file integration/stalwart/plan-bootstrap.ndjson --quiet
+          docker restart hostei-migration-dest
+          wait_http
+          domain_id=$("$cli" query Domain --json | head -1 | sed -E 's/.*"id":"([^"]+)".*/\1/')
+          test -n "$domain_id"
+          python3 -c 'import pathlib,sys; print(pathlib.Path("integration/stalwart/plan-accounts.ndjson.tpl").read_text().replace("${DOMAIN_ID}",sys.argv[1]).replace("${TEST_ACCOUNT_PASSWORD}","test-pass-123"))' "$domain_id" > "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mail.example.org -addext subjectAltName=DNS:mail.example.org -keyout "$RUNNER_TEMP/fixture-tls.key" -out "$RUNNER_TEMP/fixture-tls.crt" >/dev/null 2>&1
+          python3 - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ["RUNNER_TEMP"]);p=d/"hostei-migration-bootstrap-plan.ndjson"
+          rows=[json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+          for row in rows:
+              if row["object"]=="NetworkListener" and "imap" in row["value"]:
+                  row["value"]["imap"].update({"useTls":True,"implicitTls":True,"bind":{"[::]:993":True}})
+          rows.append({"@type":"create","object":"Certificate","value":{"fixture":{"certificate":{"@type":"Text","value":(d/"fixture-tls.crt").read_text()},"privateKey":{"@type":"Text","secret":(d/"fixture-tls.key").read_text()}}}})
+          p.write_text(chr(10).join(json.dumps(x) for x in rows)+chr(10))
+          PY
+          "$cli" apply --file "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" --quiet
+          "$cli" get Imap --json
+          docker restart hostei-migration-dest
+          wait_http
+      - name: Synthetic encrypted Moto S3 with 100ms delay
+        env:
+          STALWART_URL: http://127.0.0.1:18080
+          STALWART_USER: admin
+          STALWART_PASSWORD: bootstrap-secret
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/stress-venv"
+          "$RUNNER_TEMP/stress-venv/bin/pip" install boto3==1.40.70
+          docker pull python:3.12-slim
+          test "$(docker image inspect python:3.12-slim --format '{{.Id}}')" = sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          docker run -d --name hostei-stress-moto --network hostei-migration-net -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          docker run -d --name hostei-stress-delay --network hostei-migration-net --cap-drop ALL --security-opt no-new-privileges --read-only -e HOSTEI_SYNTHETIC_STRESS=true -v "$PWD/hostei/migration/s3_delay_fixture.py:/proxy.py:ro" python:3.12-slim python -B /proxy.py
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5000/ >/dev/null && break; sleep 1; done
+          "$RUNNER_TEMP/stress-venv/bin/python" - <<'PY'
+          import boto3
+          c=boto3.client("s3",endpoint_url="http://127.0.0.1:5000",region_name="us-east-1",aws_access_key_id="test",aws_secret_access_key="test",config=boto3.session.Config(s3={"addressing_style":"path"}))
+          c.create_bucket(Bucket="hostei-stress-blobs")
+          PY
+          python3 - <<'PY'
+          import json,pathlib,os
+          cfg={"@type":"S3","bucket":"hostei-stress-blobs","region":{"@type":"Custom","url":"http://hostei-stress-delay:5001","region":"us-east-1"},"accessKeyId":{"@type":"Value","value":"test"},"secretKey":{"@type":"Value","secret":"test"},"sessionToken":{"@type":"None"},"verifyAfterWrite":True,"allowInvalidCerts":False,"timeout":5000,"maxRetries":1}
+          pathlib.Path(os.environ["RUNNER_TEMP"],"stress-s3.ndjson").write_text(json.dumps({"@type":"update","object":"BlobStore","value":cfg})+chr(10))
+          PY
+          cli=integration/stalwart/stalwart-cli
+          "$cli" apply --file "$RUNNER_TEMP/stress-s3.ndjson" --quiet
+          "$cli" create SymmetricKey --field description=hostei-ci-stress-key --field 'key={"@type":"File","filePath":"/keys/blob.key"}' --field cipher=aes256Gcm >/dev/null
+          key_id=$("$cli" query SymmetricKey --json | python3 -c 'import sys,json; x=[json.loads(l) for l in sys.stdin if l.strip()]; y=[q["id"] for q in x if q.get("description")=="hostei-ci-stress-key"]; assert len(y)==1; print(y[0])')
+          "$cli" update Email --field "blobEncryptionKey=$key_id" >/dev/null
+          "$cli" update FileStorage --field "blobEncryptionKey=$key_id" >/dev/null
+          docker restart hostei-migration-dest
+          for i in $(seq 1 90); do curl -fsS -u admin:bootstrap-secret "$STALWART_URL/jmap/session" >/dev/null && exit 0; sleep 2; done
+          exit 1
+      - name: Scoped HTTPS envelope via local IMAP TLS
+        env:
+          HOSTEI_FIXTURE_WORKERS: ${{ matrix.workers }}
+          HOSTEI_FIXTURE_TOTAL: ${{ matrix.total }}
+          HOSTEI_FIXTURE_MULTIAPPEND: ${{ matrix.multi }}
+          HOSTEI_FIXTURE_UIDREADBACK: "true"
+          HOSTEI_INTEGRATED_STOP: "true"
+        run: |
+          export FIXTURE_SOURCE_IP=$(docker network inspect hostei-migration-net --format '{{(index .IPAM.Config 0).Gateway}}')
+          export FIXTURE_CERT="$RUNNER_TEMP/fixture-tls.crt"
+          docker pull python:3.12-slim
+          test "$(docker image inspect python:3.12-slim --format '{{.Id}}')" = sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          python3 -m py_compile hostei/migration/{local_imap_append,envelope_receiver,envelope_sender,scoped_https_gateway,scoped_https_gateway_ci}.py
+          python3 -m py_compile hostei/migration/{dual_window_scheduler,dual_window_scheduler_ci,window_root_adapter,throughput_fixture}.py
+          python3 -m py_compile hostei/migration/{gateway_memory,cgroup_stress_probe,s3_delay_fixture,test_gateway_memory}.py
+          python3 -m py_compile hostei/migration/{integrated_stop_fixture,request_window_stop,test_stop_marker,pending_uid_proof,test_pending_uid_proof,folder_fidelity_plan,test_folder_fidelity_plan}.py
+          python3 -m py_compile hostei/migration/{window_health,automated_window,test_automated_window}.py
+          (cd hostei/migration; python3 -m unittest -v test_gateway_memory.py test_stop_marker.py test_pending_uid_proof.py test_folder_fidelity_plan.py test_automated_window.py)
+          python3 hostei/migration/dual_window_scheduler_ci.py
+          python3 hostei/migration/receipt_v2.py
+          python3 hostei/migration/scoped_https_gateway_ci.py
+      - name: Confirm synthetic encrypted S3 object volume
+        run: |
+          "$RUNNER_TEMP/stress-venv/bin/python" - <<'PY'
+          import boto3
+          c=boto3.client("s3",endpoint_url="http://127.0.0.1:5000",region_name="us-east-1",aws_access_key_id="test",aws_secret_access_key="test",config=boto3.session.Config(s3={"addressing_style":"path"}))
+          n=total=0
+          for page in c.get_paginator("list_objects_v2").paginate(Bucket="hostei-stress-blobs"):
+              for obj in page.get("Contents",[]):n+=1;total+=obj["Size"]
+          print("SYNTHETIC_S3_OBJECTS",n,total)
+          assert n>=9000 and total>128*1024*1024,"integration failed to use synthetic S3"
+          PY
+      - name: Package only reviewed generic candidate code and provenance
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/hostei-v4-auto-candidate"
+          mkdir -p "$dest/code" "$dest/docs"
+          for f in gateway_memory scoped_https_gateway local_imap_append envelope_receiver envelope_sender receipt_v2 source_stream_contract indexed_jmap_runner pinned_https_jmap envelope_job dual_window_scheduler window_job window_root_adapter request_window_stop pending_uid_proof folder_fidelity_plan window_health automated_window; do
+            cp "hostei/migration/$f.py" "$dest/code/"
+          done
+          cp hostei/migration/{MEMORY-STRESS,FOLDER-PREFLIGHT,INTEGRATED-REVIEW,AUTOMATED-WINDOW}.md "$dest/docs/"
+          git rev-parse HEAD > "$dest/COMMIT"
+          git rev-parse HEAD > "$dest/GATEWAY_STRESS_HEAD"
+          docker image inspect python:3.12-slim --format '{{.Id}} {{json .RepoDigests}}' > "$dest/GATEWAY_RUNTIME_IMAGE"
+          docker image inspect hostei-stalwart:hardened-candidate --format '{{.Id}}' > "$dest/MOTOR_IMAGE"
+          (cd "$dest"; find code docs -type f -print0 | sort -z | xargs -0 sha256sum; sha256sum COMMIT GATEWAY_STRESS_HEAD GATEWAY_RUNTIME_IMAGE MOTOR_IMAGE) > "$dest/SHA256SUMS"
+          (cd "$dest"; sha256sum -c SHA256SUMS)
+      - name: Temporary generic candidate artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-v4-auto-candidate
+          path: ${{ runner.temp }}/hostei-v4-auto-candidate/
+          retention-days: 2
+          if-no-files-found: error
+      - name: Clean up synthetic fixtures
+        if: always()
+        run: |
+          docker rm -fv hostei-migration-source hostei-migration-dest hostei-stress-delay hostei-stress-moto 2>/dev/null || true
+          sudo rm -f "$RUNNER_TEMP/stress-keys/blob.key"
+          docker network rm hostei-migration-net 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/hostei-dovecot-users" "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" "$RUNNER_TEMP/fixture-tls.crt" "$RUNNER_TEMP/fixture-tls.key"

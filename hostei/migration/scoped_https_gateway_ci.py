@@ -207,24 +207,27 @@ def main():
                 sha=hashlib.sha256(wire).hexdigest();mid=groups[sha].pop()
                 old.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",("fixture","fixture",str(j),mid,len(wire),1700000000000000000,sha,json.dumps({"$seen":True}),"verified"))
             old.commit();check(all(not z for z in groups.values()),"legacy exact multiplicity")
-            code="""import sys,json
-sys.path.insert(0,'/')
-from envelope_receiver import LocalJmap
-from local_imap_append import connect,mailbox_paths
-from uid_inventory_lab import folder
-cfg=json.load(open('/run/migration/config.json'))
-args=json.loads(sys.stdin.read());client=LocalJmap(cfg,'Bearer '+args['secret'])
-i=connect(client,cfg)
-try:
-    path=mailbox_paths(client.call('Mailbox/get',{})['list'])[args['box']]
-    rows=list(folder(i,client.aid,args['box'],path))
-    print(json.dumps(rows))
-finally:i.logout()
-"""
-            inv=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",code],input=json.dumps({"secret":secret,"box":legacy_folder}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            # New disposable inventory-only token; not allowed APPEND.
+            inventory_ip="172.28.199.5"
+            ik,isec=create(admin,alice.aid,inventory_ip+"/32",600,("authenticate","imapAuthenticate","imapCapability","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
+            invdir=p/"inventory-profile";invdir.mkdir()
+            cfg=json.loads((p/"config.json").read_text());cfg["accounts"]=[alice.aid];cfg["account_usernames"]={alice.aid:"alice@example.org"};cfg["inventory_read_only"]=True;cfg["max_messages"]=100;cfg["expires"]=time.time()+500
+            (invdir/"config.json").write_text(json.dumps(cfg));(invdir/"token.json").write_text(json.dumps({"id":alice.aid,"secret":isec}));(invdir/"imap-ca.pem").write_bytes((p/"imap-ca.pem").read_bytes())
+            subprocess.run(["sudo","chown","-R","2000:2000",str(invdir)],check=True)
+            for x in invdir.iterdir():subprocess.run(["sudo","chmod","400",str(x)],check=True)
+            subprocess.run(["sudo","chmod","700",str(invdir)],check=True)
+            mounts=[]
+            for name in ("inventory_operator","uid_inventory_lab","local_imap_append","envelope_receiver"):
+                mounts.extend(["-v",str(pathlib.Path(__file__).with_name(name+".py").resolve())+":/"+name+".py:ro"])
+            inv=subprocess.run(["docker","run","--rm","--network",NETWORK,"--ip",inventory_ip,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(invdir)+":/run/migration:ro",*mounts,image,"python","-B","/inventory_operator.py"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             if inv.returncode:print("SYNTHETIC_UID_INVENTORY_FAILURE",inv.stderr.decode(errors="replace")[-1000:],flush=True)
-            check(inv.returncode==0,"UID inventory failed")
-            inventory=json.loads(inv.stdout)
+            check(inv.returncode==0,"operator UID inventory failed")
+            all_inv=json.loads(inv.stdout);check(all_inv["accountId"]==alice.aid,"inventory account")
+            inventory=[r for r in all_inv["inventory"] if r["mailboxId"]==legacy_folder]
+            check(len(inventory)==8,"legacy folder inventory")
+            out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[ik]})
+            check(ik in out[1].get("destroyed",[]),"inventory-only key revoke failed")
+            print("PASS explicit operator inventory profile, separate read-only token, revocation")
             from reconcile_legacy_uid import reconcile
             stage=sqlite3.connect(p/"legacy-staged.sqlite");old.backup(stage)
             check(reconcile(stage,"fixture",alice.aid,{"fixture":legacy_folder},inventory)==8,"actual target inventory reconciliation")

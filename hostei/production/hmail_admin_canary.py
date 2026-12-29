@@ -26,7 +26,7 @@ class Auth:
   if not isinstance(token,str) or not token or len(token)>16384:raise Denied()
   try:
    header=jwt.get_unverified_header(token)
-   if header.get("alg")!="RS256" or not isinstance(header.get("kid"),str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",header["kid"]):raise Denied()
+   if set(header)-{"alg","kid","typ"} or header.get("alg")!="RS256" or not isinstance(header.get("kid"),str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",header["kid"]):raise Denied()
    key=self.jwks.get_signing_key_from_jwt(token).key
    claims=jwt.decode(token,key,algorithms=["RS256"],audience=self.audience,issuer=self.issuer,
       options={"require":["iss","aud","exp","iat","nbf","sub","email","type"]},leeway=5)

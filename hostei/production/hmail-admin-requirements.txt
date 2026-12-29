@@ -1,6 +1,6 @@
-PyJWT==2.10.1
-cryptography==46.0.3
+PyJWT==2.15.1
+cryptography==51.0.1
 cffi==2.0.0
 pycparser==2.23
-gunicorn==23.0.0
+gunicorn==27.0.1
 packaging==25.0

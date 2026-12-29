@@ -16,10 +16,15 @@ def digest_file(source,row):
 def send_new(db,source,ids,client,boxids,custom,ref_key):
     require(type(ref_key)==bytes and len(ref_key)==32,"reference key must be protected and stable per migration")
     require(1<=len(ids)<=MAX_COUNT and len(set(ids))==len(ids),"batch bounds")
+    v2=os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOSTEI_FIXTURE_UIDREADBACK')=='true'
+    if v2:
+        import receipt_v2
+        receipt_v2.schema(db)
     records=[];rows=[];total=0;accounts=set()
     for rid in ids:
         row=source.row(rid);p,folder,key,state,size,ns,*_=row;account=p.split("/")[0];accounts.add(account)
         require(len(accounts)==1 and folder in boxids and 0<size<=MAX_MIME,"single account/size/domain mapping")
+        if v2 and not records:receipt_v2.assert_legacy_reconciled(db,account)
         total+=size;require(total<=MAX_TOTAL,"batch total over limit")
         kw=keywords(p.split("/")[-1],custom.get(folder,{}))
         require(not db.execute("SELECT 1 FROM receipts WHERE account=? AND logical_folder=? AND source_key=?",(account,folder,key)).fetchone(),"existing/pending receipt")
@@ -27,7 +32,7 @@ def send_new(db,source,ids,client,boxids,custom,ref_key):
         ref=hmac.new(ref_key,json.dumps([account,folder,key],separators=(",",":"),ensure_ascii=True).encode(),hashlib.sha256).hexdigest()
         record={"ref":ref,"sha256":sha,"size":size,"mailboxId":boxids[folder],"keywords":kw,"receivedAt":stamp(ns)}
         records.append(record);rows.append((row,account))
-    manifest=json.dumps({"version":1,"accountId":client.aid,"records":records},separators=(",",":"),ensure_ascii=True).encode()
+    manifest=json.dumps({"version":2 if v2 else 1,"accountId":client.aid,"records":records},separators=(",",":"),ensure_ascii=True).encode()
     require(0<len(manifest)<=MAX_MANIFEST and len({x["ref"] for x in records})==len(records),"manifest bounds")
     with db:
         for (row,account),e in zip(rows,records):
@@ -56,11 +61,13 @@ def send_new(db,source,ids,client,boxids,custom,ref_key):
         mids=set()
         for e in records:
             x=v[e["ref"]]
-            require(set(x)=={"ref","destinationId","sha256","size"} and x["sha256"]==e["sha256"] and x["size"]==e["size"] and re.fullmatch(r"[A-Za-z0-9_-]+",x["destinationId"]),"receipt mismatch")
+            if v2:receipt_v2.verify(x,e,client.aid)
+            else:require(set(x)=={"ref","destinationId","sha256","size"} and x["sha256"]==e["sha256"] and x["size"]==e["size"] and re.fullmatch(r"[A-Za-z0-9_-]+",x["destinationId"]),"receipt mismatch")
             mids.add(x["destinationId"])
         require(len(mids)==len(records),"duplicate destination IDs")
         with db:
             for (row,account),e in zip(rows,records):
+                if v2:receipt_v2.record(db,(account,row[1],row[2]),e,v[e["ref"]],client.aid)
                 db.execute("UPDATE receipts SET destination_id=?,state='verified' WHERE account=? AND logical_folder=? AND source_key=?",(v[e["ref"]]["destinationId"],account,row[1],row[2]))
         return len(records),total
     finally:conn.close()

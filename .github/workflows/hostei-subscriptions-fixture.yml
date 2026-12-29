@@ -90,7 +90,7 @@ jobs:
           wait_http
           domain_id=$("$cli" query Domain --json | head -1 | sed -E 's/.*"id":"([^"]+)".*/\1/')
           test -n "$domain_id"
-          sed -e "s/\\\$\{DOMAIN_ID\}/$domain_id/g" -e 's/\${TEST_ACCOUNT_PASSWORD}/test-pass-123/g' integration/stalwart/plan-accounts.ndjson.tpl > "$RUNNER_TEMP/hostei-subscription-plan.ndjson"
+          python3 -c 'import pathlib,sys; print(pathlib.Path("integration/stalwart/plan-accounts.ndjson.tpl").read_text().replace("${DOMAIN_ID}",sys.argv[1]).replace("${TEST_ACCOUNT_PASSWORD}","test-pass-123"))' "$domain_id" > "$RUNNER_TEMP/hostei-subscription-plan.ndjson"
           "$cli" apply --file "$RUNNER_TEMP/hostei-subscription-plan.ndjson" --quiet
           docker restart hostei-subscription-dest
           wait_http

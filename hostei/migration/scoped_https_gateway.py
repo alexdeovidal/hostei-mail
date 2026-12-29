@@ -36,9 +36,18 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
     def __init__(self,addr,config):
         self.cfg=config
         self.slots=threading.BoundedSemaphore(4)
-        self.envelope_slot=threading.Lock()
+        self.envelope_mutex=threading.Lock()
+        self.envelopes={}
+        self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
         super().__init__(addr,Handler)
         self.timeout=1
+    def reserve_envelope(self,aid,length):
+        with self.envelope_mutex:
+            check(aid not in self.envelopes and len(self.envelopes)<2)
+            check(sum(self.envelopes.values())+length<=self.envelope_budget)
+            self.envelopes[aid]=length
+    def release_envelope(self,aid):
+        with self.envelope_mutex: del self.envelopes[aid]
     def process_request(self,request,addr):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request);return
@@ -78,24 +87,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)
                 else:
                     m=re.fullmatch(r"/jmap/download/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/[A-Za-z0-9_.-]+",path)
-                    check(m and m.group(1) in cfg["accounts"])
+                    check(m and m.group(1)==LocalJmap(cfg,auths[0]).aid)
                     check(not url.query or url.query in ("type=message%2Frfc822","accept=message%2Frfc822"))
             elif self.command=="POST":
                 check(not url.query and len(self.headers.get_all("Content-Length",[]))==1 and self.headers["Content-Length"].isdigit())
                 length=int(self.headers["Content-Length"]);typ=self.headers.get("Content-Type")
                 if path=="/migration/envelope":
                     check(typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
-                    check(self.server.envelope_slot.acquire(blocking=False))
+                    client=LocalJmap(cfg,auths[0])
+                    self.server.reserve_envelope(client.aid,length)
                     try:
-                        client=LocalJmap(cfg,auths[0]);db=sqlite3.connect("/run/migration-ledger/receipts.sqlite",timeout=15)
+                        db=sqlite3.connect("/run/migration-ledger/receipts.sqlite",timeout=15)
                         try: results=receive(self.rfile,length,client,db)
                         finally:db.close()
                         response=json.dumps({"verified":results},separators=(",",":")).encode()
                         self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
-                    finally:self.server.envelope_slot.release()
+                    finally:self.server.release_envelope(client.aid)
                 if path=="/jmap/":
                     check(0<length<=MAX_JSON and typ=="application/json")
-                    body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,cfg["accounts"])
+                    body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,{LocalJmap(cfg,auths[0]).aid})
                 else:
                     raise ValueError("upload prohibited; only validated envelope")
             else:raise ValueError("method denied")

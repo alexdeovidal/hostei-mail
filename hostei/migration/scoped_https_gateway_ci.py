@@ -63,6 +63,9 @@ def main():
     admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=alice.api
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     memory_probe=None
+    monitor=None;monitor_root=None
+    guarded=os.getenv("HOSTEI_STORAGE_GUARD_FIXTURE","")
+    check(guarded in ("","ambiguous","stale"),"synthetic storage case")
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
         kid,secret=create(admin,alice.aid,GATE+"/32",5400,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery"))
@@ -80,7 +83,30 @@ def main():
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(pathlib.Path(__file__).with_name("window_health.py").resolve())+":/window_health.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",image,"python","-B","/gateway.py")
+            storage_args=[]
+            if guarded:
+                # Separate root-owned status directory, never a credential mount.
+                monitor_root=pathlib.Path(tempfile.mkdtemp())
+                monitor_root.chmod(0o755)
+                storage_dir=monitor_root/"storage-monitor"
+                deadline_ns=int((base_time+2700)*1_000_000_000)
+                window_id="synthetic-storage-"+guarded
+                monitor=subprocess.Popen(["sudo","-n","env","GITHUB_ACTIONS=true",
+                    str(pathlib.Path(os.environ["RUNNER_TEMP"])/"stress-venv/bin/python"),
+                    str(pathlib.Path(__file__).with_name("storage_monitor_fixture.py").resolve()),
+                    str(storage_dir),window_id,str(deadline_ns)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                for _ in range(100):
+                    check(monitor.poll() is None,"synthetic monitor exited")
+                    if (storage_dir/"status.json").exists():break
+                    time.sleep(.1)
+                else:raise RuntimeError("synthetic monitor startup timeout")
+                from autonomous_storage_guard import read_status
+                first=read_status(storage_dir);check(first["ok"],"initial synthetic storage scan")
+                baseline=first["versions"]+first["deleteMarkers"]
+                (p/"storage-policy.json").write_text(json.dumps(dict(windowId=window_id,deadlineNs=deadline_ns,baseline=baseline,maxRecords=1280)))
+                storage_args=["-e","HOSTEI_STORAGE_GUARD_LAB=true","-v",str(storage_dir)+":/run/migration-storage:ro",
+                              "-v",str(pathlib.Path(__file__).with_name("autonomous_storage_guard.py").resolve())+":/autonomous_storage_guard.py:ro"]
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(pathlib.Path(__file__).with_name("gateway_memory.py").resolve())+":/gateway_memory.py:ro","-v",str(pathlib.Path(__file__).with_name("window_health.py").resolve())+":/window_health.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","MALLOC_ARENA_MAX=2","-e","MALLOC_MMAP_THRESHOLD_=131072","-e","MALLOC_TRIM_THRESHOLD_=131072","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS="+os.getenv("HOSTEI_FIXTURE_WORKERS","4"),"-e","HOSTEI_FIXTURE_MULTIAPPEND="+os.getenv("HOSTEI_FIXTURE_MULTIAPPEND","false"),"-e","HOSTEI_FIXTURE_UIDREADBACK=true",*storage_args,image,"python","-B","/gateway.py")
             from cgroup_stress_probe import Probe
             memory_probe=Probe("hostei-fixture-gateway")
             last=None
@@ -122,21 +148,22 @@ def main():
             verified=json.loads(body)["verified"];check(len(verified)==16 and len({v["destinationId"] for v in verified})==16,"envelope IDs")
             status,body=envelope(items);check(status==200 and json.loads(body)["verified"]==verified,"repeat envelope changed IDs")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"envelope multiplicity")
-            check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
+            if not guarded:check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
             check(envelope([(18,b"Subject: wrong\\r\\n\\r\\nfixture")],account=bob.aid)[0]==403,"wrong account accepted")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"negative tests created data")
             pending_data=b"Subject: pending\\r\\n\\r\\nfixture";p_ref=hashlib.sha256(b"fixture-20").hexdigest()
             p_meta={"ref":p_ref,"sha256":hashlib.sha256(pending_data).hexdigest(),"size":len(pending_data),"mailboxId":folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
             p_row=[alice.aid,p_ref,json.dumps(p_meta,sort_keys=True,separators=(",",":"),ensure_ascii=True),None,"pending"]
             docker("exec","hostei-fixture-gateway","python","-c","import json,sqlite3,sys; c=sqlite3.connect(\x27/run/migration-ledger/receipts.sqlite\x27); c.execute(\x27INSERT INTO envelope VALUES(?,?,?,?,?)\x27,json.loads(sys.argv[1])); c.commit()",json.dumps(p_row))
-            check(envelope([(20,pending_data)])[0]==403,"pending replay allowed")
+            if not guarded:check(envelope([(20,pending_data)])[0]==403,"pending replay allowed")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"pending replay created duplicate")
-            print("PASS pending target journal fails closed")
+            if not guarded:print("PASS pending target journal fails closed")
             child=alice.call("Mailbox/set",{"create":{"x":{"name":"Migração & arquivos","parentId":folder,"isSubscribed":True}}})["created"]["x"]["id"]
             stat,_=envelope([(19,data)],box=child);check(stat==200,"nested unicode mailbox failed")
             check(len(c.call("Email/query",{"filter":{"inMailbox":child}})["ids"])==1,"nested folder mismatch")
             check(c.bad("/jmap/upload/"+alice.aid,b"fixture")==403,"ordinary upload allowed")
-            print("PASS bounded envelope 16 files, duplicate MIME, exact readback, retry same IDs, wrong account and corrupt body refused")
+            print("PASS bounded envelope 16 files, duplicate MIME, exact readback, retry same IDs, wrong account refused",flush=True)
+            if not guarded:print("PASS corrupt body refused",flush=True)
             source_root=p/"source";source_root.mkdir();(source_root/"alice"/"new").mkdir(parents=True)
             idx=p/"source.sqlite";index=sqlite3.connect(idx)
             index.execute("CREATE TABLE checkpoint(domain,status)")
@@ -212,54 +239,74 @@ def main():
             if os.getenv("HOSTEI_INTEGRATED_STOP")=="true":
                 from integrated_stop_fixture import exercise
                 exercise(p,alice,bob,c,cb,docker)
-            # Synthetic-only fault injection: a real APPEND commits, but the
-            # operator deliberately drops its UID acknowledgement before it
-            # reaches the receipt ledger. Replay MUST NOT issue second APPEND.
-            fault=alice.mailbox("Synthetic commit before durable ACK")
-            fault_ref=hashlib.sha256(b"fixture-900001").hexdigest()
-            fault_meta={"ref":fault_ref,"sha256":hashlib.sha256(data).hexdigest(),"size":len(data),"mailboxId":fault,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
-            inject="""import json,sqlite3,sys,hashlib
-sys.path.insert(0,'/')
-from envelope_receiver import LocalJmap,canonical,schema
-from local_imap_append import configure_profile,connect,mailbox_paths,append
-request=json.load(sys.stdin);cfg=json.load(open('/run/migration/config.json'))
-configure_profile(cfg);client=LocalJmap(cfg,'Bearer '+request['token']);e=request['meta']
-assert client.aid==request['account'] and e['size']<=2*1024*1024
-data=b'Subject: fixture\\r\\n\\r\\n'+b'x'*(1024*1024)
-assert len(data)==e['size'] and hashlib.sha256(data).hexdigest()==e['sha256']
-db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');schema(db)
-with db:
- db.execute('INSERT INTO envelope VALUES(?,?,?,NULL,?)',(client.aid,e['ref'],canonical(e),'pending'))
- db.execute('INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)',(client.aid,e['ref'],'fixture-uid'))
-i=connect(client,cfg)
-try:
- paths=mailbox_paths(client.call('Mailbox/get',{})['list'])
- uv,u=append(i,paths[e['mailboxId']],e,data)
- assert uv and u
- # Deliberate loss of ACK persistence; no state change, no retry.
- print('SYNTHETIC_COMMIT_ACK_DISCARDED')
-finally:i.logout();db.close()
-"""
-            injected=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",inject],input=json.dumps({"token":secret,"account":alice.aid,"meta":fault_meta}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            check(injected.returncode==0 and b"SYNTHETIC_COMMIT_ACK_DISCARDED" in injected.stdout,"fault commit fixture failed")
-            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"fault commit missing")
-            check(envelope([(900001,data)],box=fault)[0]==403,"commit-before-ACK replay admitted")
-            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"commit-before-ACK replay duplicated")
-            print("PASS actual synthetic APPEND committed with deliberately unpersisted ACK, replay rejected and count unchanged",flush=True)
-            status,body=envelope([(900002,data)],box=fault)
-            check(status==200,"stale UID fixture import")
-            stale=json.loads(body)["verified"][0];fake="2" if stale["uidvalidity"]=="1" else "1"
-            fake_dest="imap_"+hashlib.sha256(json.dumps([alice.aid,fault,fake,stale["uid"]],separators=(",",":")).encode()).hexdigest()
-            tamper="""import sqlite3,json,sys
-db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');a,ref,uv,dest=json.loads(sys.argv[1])
-with db:
- assert db.execute('UPDATE imap_receipt SET uidvalidity=? WHERE account=? AND ref=?',(uv,a,ref)).rowcount==1
- assert db.execute('UPDATE envelope SET destination=? WHERE account=? AND ref=? AND state=?',(dest,a,ref,'verified')).rowcount==1
-"""
-            docker("exec","hostei-fixture-gateway","python","-c",tamper,json.dumps([alice.aid,stale["ref"],fake,fake_dest]))
-            check(envelope([(900002,data)],box=fault)[0]==403,"stale UIDVALIDITY replay admitted")
-            check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"stale UIDVALIDITY replay duplicated")
-            print("PASS stale UIDVALIDITY despite internally consistent receipt ID rejected before any duplicate APPEND",flush=True)
+            if guarded=="stale":
+                # Stop only the synthetic loopback monitor, gateway remains alive.
+                (monitor_root/"stop-monitor").touch()
+                out,err=monitor.communicate(timeout=20)
+                check(monitor.returncode==0 and b"SYNTHETIC_STORAGE_MONITOR_SCANS" in out,"synthetic monitor stop")
+                print(out.decode().strip(),flush=True)
+                time.sleep(16)
+                fault=alice.mailbox("Synthetic stale storage status")
+                check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"stale storage status not sticky")
+                check(envelope([(900003,data)],box=fault)[0]==403,"APPEND admitted after stale status")
+                check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==0,"stale storage admitted APPEND")
+                print("PASS real gateway closed admission on stale independent storage monitor; no APPEND",flush=True)
+            else:
+                # Synthetic-only fault injection: a real APPEND commits, but the
+                # operator deliberately drops its UID acknowledgement before it
+                # reaches the receipt ledger. Replay MUST NOT issue second APPEND.
+                fault=alice.mailbox("Synthetic commit before durable ACK")
+                fault_ref=hashlib.sha256(b"fixture-900001").hexdigest()
+                fault_meta={"ref":fault_ref,"sha256":hashlib.sha256(data).hexdigest(),"size":len(data),"mailboxId":fault,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"}
+                inject="""import json,sqlite3,sys,hashlib
+    sys.path.insert(0,'/')
+    from envelope_receiver import LocalJmap,canonical,schema
+    from local_imap_append import configure_profile,connect,mailbox_paths,append
+    request=json.load(sys.stdin);cfg=json.load(open('/run/migration/config.json'))
+    configure_profile(cfg);client=LocalJmap(cfg,'Bearer '+request['token']);e=request['meta']
+    assert client.aid==request['account'] and e['size']<=2*1024*1024
+    data=b'Subject: fixture\\r\\n\\r\\n'+b'x'*(1024*1024)
+    assert len(data)==e['size'] and hashlib.sha256(data).hexdigest()==e['sha256']
+    db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');schema(db)
+    with db:
+     db.execute('INSERT INTO envelope VALUES(?,?,?,NULL,?)',(client.aid,e['ref'],canonical(e),'pending'))
+     db.execute('INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)',(client.aid,e['ref'],'fixture-uid'))
+    i=connect(client,cfg)
+    try:
+     paths=mailbox_paths(client.call('Mailbox/get',{})['list'])
+     uv,u=append(i,paths[e['mailboxId']],e,data)
+     assert uv and u
+     # Deliberate loss of ACK persistence; no state change, no retry.
+     print('SYNTHETIC_COMMIT_ACK_DISCARDED')
+    finally:i.logout();db.close()
+    """
+                injected=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",inject],input=json.dumps({"token":secret,"account":alice.aid,"meta":fault_meta}).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                check(injected.returncode==0 and b"SYNTHETIC_COMMIT_ACK_DISCARDED" in injected.stdout,"fault commit fixture failed")
+                check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"fault commit missing")
+                check(envelope([(900001,data)],box=fault)[0]==403,"commit-before-ACK replay admitted")
+                check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"commit-before-ACK replay duplicated")
+                print("PASS actual synthetic APPEND committed with deliberately unpersisted ACK, replay rejected and count unchanged",flush=True)
+
+                if guarded:
+                    check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"ambiguous storage reservation did not latch")
+                    check(envelope([(900003,data)],box=fault)[0]==403,"new APPEND admitted after ambiguous receipt")
+                    check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==1,"ambiguous replay duplicate")
+                    print("PASS real gateway sticky storage stop after ambiguous durable receipt; no duplicate or further APPEND",flush=True)
+                else:
+                    status,body=envelope([(900002,data)],box=fault)
+                    check(status==200,"stale UID fixture import")
+                    stale=json.loads(body)["verified"][0];fake="2" if stale["uidvalidity"]=="1" else "1"
+                    fake_dest="imap_"+hashlib.sha256(json.dumps([alice.aid,fault,fake,stale["uid"]],separators=(",",":")).encode()).hexdigest()
+                    tamper="""import sqlite3,json,sys
+        db=sqlite3.connect('/run/migration-ledger/receipts.sqlite');a,ref,uv,dest=json.loads(sys.argv[1])
+        with db:
+         assert db.execute('UPDATE imap_receipt SET uidvalidity=? WHERE account=? AND ref=?',(uv,a,ref)).rowcount==1
+         assert db.execute('UPDATE envelope SET destination=? WHERE account=? AND ref=? AND state=?',(dest,a,ref,'verified')).rowcount==1
+        """
+                    docker("exec","hostei-fixture-gateway","python","-c",tamper,json.dumps([alice.aid,stale["ref"],fake,fake_dest]))
+                    check(envelope([(900002,data)],box=fault)[0]==403,"stale UIDVALIDITY replay admitted")
+                    check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"stale UIDVALIDITY replay duplicated")
+                    print("PASS stale UIDVALIDITY despite internally consistent receipt ID rejected before any duplicate APPEND",flush=True)
             # New UID readback permissions are explicit. Exercise actual IMAP
             # protocol negative cases inside synthetic isolated peer, not public.
             probe_uid="""import json,sys
@@ -295,37 +342,38 @@ print('PASS_READ_ONLY_IMAP_SCOPE')
             check(result.returncode==0 and b"PASS_READ_ONLY_IMAP_SCOPE" in result.stdout,"expanded readback credential permits mutation or no read-only scope")
             check(not any(x["name"]=="forbidden-new-folder" for x in alice.call("Mailbox/get",{})["list"]),"forbidden folder created")
             print("PASS actual scoped IMAP read-only mutation denials",flush=True)
-            # Deliberate synthetic cgroup pressure after normal stress and
-            # negative tests. No OOM: reserve bounded bytes to ~180MiB, then
-            # confirm sticky STOP and rejection of entirely new envelope.
-            print("NORMAL_STRESS_CGROUP_PEAK",docker("exec","hostei-fixture-gateway","cat","/sys/fs/cgroup/memory.peak"),flush=True)
-            pressure_code="""import pathlib,time
-p=pathlib.Path('/sys/fs/cgroup/memory.current')
-n=180*1024*1024-int(p.read_text())
-assert 0<n<180*1024*1024
-b=bytearray(n)
-for k in range(0,n,4096):b[k]=1
-print('SYNTHETIC_PRESSURE_ALLOCATED',flush=True)
-time.sleep(7)
-"""
-            pressure=subprocess.Popen(["docker","exec","hostei-fixture-gateway","python","-c",pressure_code],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            try:
-                check(pressure.stdout.readline().strip()==b"SYNTHETIC_PRESSURE_ALLOCATED","pressure fixture allocation failed")
-                stopped=False
-                for _ in range(10):
-                    hs=json.loads(c.request("GET","/migration/status"))
-                    if hs["stop"] is True:
-                        check(hs["highStreak"]>=2 and hs["events"]["max"]==hs["events"]["oom"]==hs["events"]["oom_kill"]==0,"unexpected pressure reason")
-                        stopped=True;break
-                    time.sleep(.5)
-                check(stopped,"sticky gateway cgroup stop not observed")
-                check(envelope([(900003,data)],box=fault)[0]==403,"new envelope admitted after memory stop")
-                check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"new message after STOP")
-            finally:
-                _,err=pressure.communicate(timeout=20)
-                check(pressure.returncode==0,"pressure fixture failed")
-            check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"STOP cleared after memory release")
-            print("PASS actual gateway cgroup pressure two samples, sticky stop, new APPEND denied, no OOM",flush=True)
+            if not guarded:
+                # Deliberate synthetic cgroup pressure after normal stress and
+                # negative tests. No OOM: reserve bounded bytes to ~180MiB, then
+                # confirm sticky STOP and rejection of entirely new envelope.
+                print("NORMAL_STRESS_CGROUP_PEAK",docker("exec","hostei-fixture-gateway","cat","/sys/fs/cgroup/memory.peak"),flush=True)
+                pressure_code="""import pathlib,time
+    p=pathlib.Path('/sys/fs/cgroup/memory.current')
+    n=180*1024*1024-int(p.read_text())
+    assert 0<n<180*1024*1024
+    b=bytearray(n)
+    for k in range(0,n,4096):b[k]=1
+    print('SYNTHETIC_PRESSURE_ALLOCATED',flush=True)
+    time.sleep(7)
+    """
+                pressure=subprocess.Popen(["docker","exec","hostei-fixture-gateway","python","-c",pressure_code],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                try:
+                    check(pressure.stdout.readline().strip()==b"SYNTHETIC_PRESSURE_ALLOCATED","pressure fixture allocation failed")
+                    stopped=False
+                    for _ in range(10):
+                        hs=json.loads(c.request("GET","/migration/status"))
+                        if hs["stop"] is True:
+                            check(hs["highStreak"]>=2 and hs["events"]["max"]==hs["events"]["oom"]==hs["events"]["oom_kill"]==0,"unexpected pressure reason")
+                            stopped=True;break
+                        time.sleep(.5)
+                    check(stopped,"sticky gateway cgroup stop not observed")
+                    check(envelope([(900003,data)],box=fault)[0]==403,"new envelope admitted after memory stop")
+                    check(c.call("Email/query",{"filter":{"inMailbox":fault},"limit":5,"calculateTotal":True})["total"]==2,"new message after STOP")
+                finally:
+                    _,err=pressure.communicate(timeout=20)
+                    check(pressure.returncode==0,"pressure fixture failed")
+                check(json.loads(c.request("GET","/migration/status"))["stop"] is True,"STOP cleared after memory release")
+                print("PASS actual gateway cgroup pressure two samples, sticky stop, new APPEND denied, no OOM",flush=True)
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
@@ -337,6 +385,17 @@ time.sleep(7)
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)
             memory_probe.finish(strict=True)
     finally:
+        if monitor_root is not None:
+            (monitor_root/"stop-monitor").touch()
+            if monitor is not None:
+                out,err=monitor.communicate(timeout=20)
+                check(monitor.returncode==0 and b"SYNTHETIC_STORAGE_MONITOR_SCANS" in out,"synthetic monitor exit")
+                print(out.decode().strip(),flush=True)
+            # Only ephemeral local fixture files, no provider data deletion.
+            subprocess.run(["sudo","-n","rm","-f",str(monitor_root/"storage-monitor/status.json")],check=True)
+            subprocess.run(["sudo","-n","rmdir",str(monitor_root/"storage-monitor")],check=True)
+            (monitor_root/"stop-monitor").unlink()
+            monitor_root.rmdir()
         if memory_probe is not None:memory_probe.finish(strict=False)
         subprocess.run(["docker","logs","hostei-fixture-gateway"])
         subprocess.run(["docker","rm","-f","hostei-fixture-gateway"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

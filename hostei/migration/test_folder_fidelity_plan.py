@@ -35,13 +35,14 @@ class FolderFidelity(unittest.TestCase):
         self.assertEqual(plan(rows,"utf8",DEFAULTS)["status"],"blockedCollision")
     def test_explicit_parent_and_subscription(self):
         rows=[n(["INBOX"],"inbox",False),n(["Dept"],sub=False,structural=True),n(["Dept","Reports"])]
-        p=plan(rows,"utf8",DEFAULTS)
+        p=plan(rows,"utf8",DEFAULTS[:1])
         self.assertEqual(p["status"],"readyDryRun")
         self.assertTrue(next(x for x in p["mapping"] if x["role"]=="inbox")["subscribed"])
         with self.assertRaises(Rejected):plan([rows[0],rows[2]],"utf8",DEFAULTS)
         actual=[{"path":list(x["targetPath"]),"role":x["role"],"id":x["existingId"] or "new"+str(i),"isSubscribed":x["subscribed"],"totalEmails":0} for i,x in enumerate(p["mapping"])]
         result=verify_readback(p,actual)
         self.assertTrue(result["completeFolderFidelity"])
+        with self.assertRaises(Rejected):verify_readback(plan(rows,"utf8",DEFAULTS),actual)
         extra={"path":["Unmapped"],"role":None,"id":"extra","isSubscribed":True,"totalEmails":0}
         r=verify_readback(p,actual+[extra]);self.assertEqual((r["extraEmpty"],r["extraSubscribed"],r["completeFolderFidelity"]),(1,1,False))
         with self.assertRaises(Rejected):verify_readback(p,actual+[{**extra,"totalEmails":1}])

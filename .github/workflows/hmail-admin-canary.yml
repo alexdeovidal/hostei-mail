@@ -23,10 +23,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull python:3.13-slim-trixie
-          docker pull gcr.io/distroless/python3-debian13:nonroot
-          build=$(docker image inspect python:3.13-slim-trixie --format '{{index .RepoDigests 0}}')
-          runtime=$(docker image inspect gcr.io/distroless/python3-debian13:nonroot --format '{{index .RepoDigests 0}}')
+          docker pull python:3.11-slim-bookworm
+          docker pull gcr.io/distroless/python3-debian12:nonroot
+          build=$(docker image inspect python:3.11-slim-bookworm --format '{{index .RepoDigests 0}}')
+          runtime=$(docker image inspect gcr.io/distroless/python3-debian12:nonroot --format '{{index .RepoDigests 0}}')
           printf '%s\n' "$build" "$runtime" | tee "$RUNNER_TEMP/hmail-admin-bases.txt"
           cosign verify "$runtime" --certificate-oidc-issuer https://accounts.google.com --certificate-identity keyless@distroless.iam.gserviceaccount.com > "$RUNNER_TEMP/hmail-admin-cosign.json"
           docker build --build-arg "PY_BUILD=$build" --build-arg "PY_RUNTIME=$runtime" --file hostei/production/Dockerfile.hmail-admin --tag hmail-admin-canary:fixture .

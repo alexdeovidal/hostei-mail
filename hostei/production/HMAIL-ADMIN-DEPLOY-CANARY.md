@@ -19,3 +19,6 @@ Não usar artefato anterior: versões iniciais de PyJWT, cryptography e gunicorn
 
 ### Gate scanner – base distroless
 A primeira auditoria exata bloqueou 4 críticos, dois em perl-base e dois nas bibliotecas antigas. Não liberar nenhuma imagem anterior. Python 3.13 Debian13 distroless final, múltiplos estágios separados, base oficial Google assinada/cosign e digest resolvido no CI, evidência BASES.txt/COSIGN.json. Nenhum shell/package manager/perl na camada final; build usa compatível python:3.13-slim-trixie apenas durante CI. Fonte oficial https://github.com/GoogleContainerTools/distroless/blob/main/python3/README.md. Gunicorn sem socket de controle. Repetir teste exato e scan sem relaxar porta/recursos.
+
+### Gate scanner – Debian12 Bookworm em vez de Debian13 Trixie
+A auditoria exata da base Debian13 bloqueou CVE-2026-19445 em quatro pacotes CPython3.13 Debian 3.13.5-2+deb13u5. Não liberar. O [rastreador oficial Debian](https://security-tracker.debian.org/tracker/CVE-2026-19445) confirma Trixie vulnerável e Bookworm 3.11.2-6+deb12u9 corrigido. Novo candidato usa distroless Python Debian12 assinado, builder 3.11-slim-bookworm compatível, mesma biblioteca atual e autenticação. Repetir scan sem excluir CVE por uso específico e manter mesma política de release.

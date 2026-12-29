@@ -118,6 +118,7 @@ async function requestOrigin(): Promise<URL | null> {
 
 /** App name, resolved exactly like app/manifest.ts so <head> and manifest agree. */
 async function brandedAppName(): Promise<string> {
+  if (process.env.NEXT_PUBLIC_HOSTEI_VISUAL === "1") return "Hmail";
   if (IS_LITE) return process.env.NEXT_PUBLIC_APP_NAME || "Webmail";
   return (
     (await brandedValue("appName", "")) ||

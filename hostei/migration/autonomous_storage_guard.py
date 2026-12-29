@@ -198,6 +198,16 @@ class StorageAdmission:
                     "sinceDrainedScan": self.admitted - self.confirmed_admitted,
                     "inflight": len(self.inflight), "stopped": False}
 
+    def synthetic_snapshot(self):
+        """Aggregate debug data for CI only; never identities or credentials."""
+        with self.lock:
+            now=self.clock();start=self.previous["startedNs"] if self.previous else None
+            return {"admitted":self.admitted,"confirmed":self.confirmed_admitted,"inflight":len(self.inflight),
+                    "sampleSequence":self.previous["sequence"] if self.previous else 0,
+                    "sampleAgeMs":(now-start)//1_000_000 if start is not None else -1,
+                    "lastReleaseAgeMs":(now-self.last_release_ns)//1_000_000 if self.last_release_ns is not None else -1,
+                    "scanAfterRelease":start is not None and self.last_release_ns is not None and start>self.last_release_ns}
+
     def reserve(self, count):
         """Call only once actual manifest count is validated, BEFORE any APPEND."""
         with self.lock:

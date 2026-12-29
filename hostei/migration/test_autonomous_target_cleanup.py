@@ -20,6 +20,9 @@ class Ops:
 class TestCleanup(unittest.TestCase):
     def make(self):
         w="fixture-window-012345";return {"windowId":w,"manifestHash":"f"*64,"maxMessages":2,"gatewayId":"a"*64,"gatewayImage":"sha256:"+"b"*64,"networkId":"c"*64,"motorId":"d"*64,"rules":[{"family":"inet","table":"hostei_guard","chain":"forward","handle":23,"comment":"hostei-migration-"+w,"exprSha256":digest_expr([{"accept":None}])}],"port":2443,"keys":[{"accountId":"A","keyId":"kA"},{"accountId":"B","keyId":"kB"}]}
+    def test_nft_counter_runtime_only(self):
+        self.assertEqual(digest_expr([{'counter':{'packets':0,'bytes':0}},{'accept':None}]),digest_expr([{'counter':{'packets':23,'bytes':800}},{'accept':None}]))
+        self.assertNotEqual(digest_expr([{'counter':{'packets':0,'bytes':0}},{'accept':None}]),digest_expr([{'counter':{'packets':23,'bytes':800}},{'drop':None}]))
     def test_exact_revoke_and_independent_repeat(self):
         p=self.make();o=Ops(p);self.assertTrue(revoke(p,o));e=verify(p,o);self.assertEqual(e["pending"],1);self.assertEqual(e["verified"],1)
         self.assertEqual([x[0] for x in o.actions],["gateway","rule","disconnect","network","key","key"]);n=len(o.actions);self.assertTrue(revoke(p,o));self.assertEqual(len(o.actions),n);self.assertEqual(verify(p,o),e)

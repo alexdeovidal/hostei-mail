@@ -3,6 +3,7 @@ checkpoint proven independently. Here native manifest/chunks are fabricated
 opaque fixture to exercise orchestration, never a real mailbox."""
 import base64
 import copy
+import datetime as dt
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from online_backup import (validate,make_s3,upload_checkpoint,GateError,MOTOR_ID,WEB_ID,cert_fingerprint)
+from online_backup import (validate,make_s3,upload_checkpoint,GateError,MOTOR_ID,WEB_ID,cert_fingerprint,scheduled_due)
 from verify_remote_backup import verify
 
 def run(*args):
@@ -68,6 +69,13 @@ def main():
            "version_retention_verified":True,"no_purge_during_window_verified":True,"configuration_recovery_reference":"synthetic-config-reference"}
         c["custody"].update({kind+"_fingerprint":cert_fingerprint(str(certs[kind][0])) for kind in certs})
         validate(c,fixture=True)
+        c["native_schedule"]={"@type":"Daily","hour":3,"minute":0}
+        c["checkpoint_start_lead_seconds"]=120
+        cut=dt.datetime(2026,12,29,3,0,tzinfo=dt.timezone.utc)
+        assert scheduled_due(c,cut-dt.timedelta(seconds=60))==cut
+        expect_failure(lambda:scheduled_due(c,cut+dt.timedelta(seconds=1)),"outside_checkpoint_prestart_window")
+        expect_failure(lambda:scheduled_due(c,cut-dt.timedelta(seconds=121)),"outside_checkpoint_prestart_window")
+        print("PASS: native scheduled window rejects stale/early runs; no task-create credential required.")
         print("Fixture dry-run local preflight passed; no network yet.",flush=True)
         active=make_s3(c["active"],fixture=True)
         writer=make_s3(c["backup"],fixture=True)

@@ -77,7 +77,8 @@ jobs:
           UMask=0077
           NoNewPrivileges=yes
           ProtectSystem=strict
-          PrivateTmp=yes
+          # Fixture uses a dedicated /var/tmp path shared with rollback; real
+          # service should use persistent private state outside tmpfs.
           ReadWritePaths=$root
           RuntimeMaxSec=30
           Environment=HOSTEI_SYNTHETIC_FIXTURE=true

@@ -128,7 +128,17 @@ def delta(src,dst,folder,allow_flag_updates=True):
 def compare(src,dst):
     for folder in FOLDERS:
         expected=[r for r in read_folder(src,folder) if "\\Deleted" not in r["flags"]]
-        assert summary(expected)==summary(read_folder(dst,folder)),folder
+        actual=read_folder(dst,folder)
+        if summary(expected)!=summary(actual):
+            print("Synthetic reconciliation mismatch:",folder,"counts",len(expected),len(actual),flush=True)
+            for label,rows in (("source",expected),("dest",actual)):
+                for row in rows:
+                    raw=row["raw"]
+                    subject=email.message_from_bytes(raw,policy=policy.default)["Subject"]
+                    # Synthetic diagnostics only. Keep exact wire checksum as acceptance gate.
+                    canonical=hashlib.sha256(raw.replace(b"\r\n",b"\n").rstrip(b"\n")).hexdigest()[:16]
+                    print(label,subject,"wire",row["key"][0][:16],"normalized",canonical,"bytes",len(raw),"date",row["key"][1],"flags",row["flags"],flush=True)
+            raise AssertionError("Exact synthetic reconciliation mismatch: "+folder)
 
 def provision_destination(hash_value):
     # Local CLI communicates over fixture loopback; distroless has no shell.

@@ -23,9 +23,12 @@ def unique(pairs):
 def canonical(obj):return json.dumps(obj,sort_keys=True,separators=(",",":"),ensure_ascii=True)
 def exact(stream,n):
     require(0<=n<=MAX_TOTAL)
-    d=bytearray()
-    while len(d)<n:
-        b=stream.read(min(BASE,n-len(d)));require(b);d.extend(b)
+    # Preallocate exactly once. Avoid repeated bytearray realloc/arena
+    # fragmentation under thousands of dual-lane envelopes.
+    d=bytearray(n);offset=0
+    while offset<n:
+        b=stream.read(min(BASE,n-offset));require(b and len(b)<=n-offset)
+        d[offset:offset+len(b)]=b;offset+=len(b)
     return d
 def parse(stream,length,allowed_account):
     require(4<length<=4+MAX_MANIFEST+MAX_TOTAL)
@@ -84,6 +87,7 @@ def receive(stream,length,client,db):
             finally:session.logout()
         else:verify(client,rec[i],mid)
         results[i]=mid
+        payload[i]=None # prior replay never needs the MIME after SHA validation
     if new:
         # At most four distinct authenticated IMAP sessions in ONE account.
         # Account-level exclusive envelope lock remains held throughout.
@@ -127,6 +131,9 @@ def receive(stream,length,client,db):
                             with db:
                                 for j,(uidv,uid) in zip(js,receipts):
                                     db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,rec[j]["ref"]))
+                            # Release MIME only after the exact APPENDUID is
+                            # durable; readback compares immutable metadata.
+                            for j in js:payload[j]=None
                         # Never append a further window if any acknowledgement ambiguous.
                         if failure is not None:raise failure
                     if imap.fixture_uidreadback():

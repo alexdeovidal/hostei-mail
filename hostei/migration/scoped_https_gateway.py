@@ -5,7 +5,7 @@ Never logs headers, tokens, paths, messages, account identifiers or response bod
 """
 import http.server,http.client,ipaddress,json,os,re,socketserver,ssl,threading,time,urllib.parse
 from envelope_receiver import LocalJmap,receive,MAX_TOTAL,MAX_MANIFEST
-import sqlite3
+import sqlite3,imaplib
 BLOCK=1024*1024
 CAPS={"urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"}
 READ={"Email/get","Email/query","Mailbox/get"}
@@ -25,18 +25,7 @@ def validate_jmap(data,accounts):
     for method,args,callid in req["methodCalls"]:
         check(isinstance(args,dict) and args.get("accountId") in accounts)
         check(all(not k.startswith("#") for k in args))
-        if method in READ:continue
-        if method=="Email/import":
-            check(set(args)=={"accountId","emails"} and isinstance(args["emails"],dict) and 1<=len(args["emails"])<=16)
-            for e in args["emails"].values():check(set(e)=={"blobId","mailboxIds","keywords","receivedAt"})
-        elif method=="Email/set":
-            check(set(args)=={"accountId","update"} and isinstance(args["update"],dict))
-            for v in args["update"].values():check(set(v)=={"keywords"})
-        elif method=="Mailbox/set":
-            check(set(args)<= {"accountId","create","update"} and (args.get("create") or args.get("update")))
-            for obj in (args.get("create") or {}).values():check(set(obj)<= {"name","parentId","role","isSubscribed"} and "name" in obj)
-            for obj in (args.get("update") or {}).values():check(set(obj)<= {"isSubscribed"})
-        else:raise ValueError("method denied")
+        check(method in READ)
     return req
 
 class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
@@ -108,8 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     check(0<length<=MAX_JSON and typ=="application/json")
                     body=self.rfile.read(length);check(len(body)==length);validate_jmap(body,cfg["accounts"])
                 else:
-                    m=re.fullmatch(r"/jmap/upload/([A-Za-z0-9_-]+)/?",path)
-                    check(m and m.group(1) in cfg["accounts"] and 0<length<=MAX_BLOB and typ=="message/rfc822")
+                    raise ValueError("upload prohibited; only validated envelope")
             else:raise ValueError("method denied")
             backend=http.client.HTTPConnection(cfg["backend_ip"],cfg["backend_port"],timeout=90)
             backend.connect()
@@ -138,7 +126,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
                 import traceback;traceback.print_exc()
             self.denied()
-        except (OSError,http.client.HTTPException,sqlite3.Error):
+        except (OSError,http.client.HTTPException,sqlite3.Error,imaplib.IMAP4.error):
             if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
                 import traceback;traceback.print_exc()
             self.close_connection=True
@@ -147,10 +135,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     cfg=json.load(open("/run/migration/config.json"))
-    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port"})
+    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port","imap_host","imap_port","account_usernames"})
     for name in ("source_ip","backend_ip"):check(ipaddress.ip_address(cfg[name]).version==4)
     check(0<cfg["expires"]-time.time()<=3*3600 and 1024<=cfg["port"]<=65535)
     check(cfg["accounts"] and all(re.fullmatch(r"[A-Za-z0-9_-]+",x) for x in cfg["accounts"]))
+    check(set(cfg["account_usernames"])==set(cfg["accounts"]) and 1<=cfg["imap_port"]<=65535)
+    check(re.fullmatch(r"[A-Za-z0-9.-]+",cfg["imap_host"]) is not None)
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
     context.load_cert_chain("/run/migration/tls.crt","/run/migration/tls.key")
     s=Gateway(("0.0.0.0",cfg["port"]),cfg)

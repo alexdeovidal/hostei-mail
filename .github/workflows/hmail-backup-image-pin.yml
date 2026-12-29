@@ -1,7 +1,7 @@
-name: Hmail backup image-pin fixture
+name: Hmail combined backup image-pin fixture
 on:
   push:
-    branches: [hmail-backup-image-pin-20261229]
+    branches: [hmail-backup-combined-pin-20261229]
 permissions:
   contents: read
 jobs:

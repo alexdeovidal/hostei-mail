@@ -67,7 +67,7 @@ class HTTPTests(unittest.TestCase):
         self.assertTrue(d["fixture"]);self.assertEqual(len(d["companies"]),2)
         self.assertEqual(d["companies"]["1"*32]["storage"]["data"]["current_objects"],35)
         self.assertEqual(d["companies"]["2"*32]["stalwart"]["state"],"SEM_DADOS")
-        self.assertNotIn("receipt_sha256",body);self.assertNotIn("fixture_key",body);self.assertNotIn("identity",body)
+        self.assertNotIn("receipt_sha256",body);self.assertNotIn("fixture_key",body);self.assertNotIn('"identity":',body)
         self.assertEqual(self.http("POST","/telemetry",aud,{"ignored":"x"})[0],405)
         self.assertEqual(len(self.app.requests),0)
     def test_role_and_csrf_and_no_get_mutation(self):

@@ -10,6 +10,15 @@ def install_policy(root,source):
 
 def activation_probes(p,good_policy,status_dir,root,image):
     check(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted","fixture only")
+    from storage_policy import activation_requested
+    check(not activation_requested({}),"default V4 storage mode changed")
+    for env in ({"HOSTEI_STORAGE_GUARD":"TRUE"},
+                {"HOSTEI_STORAGE_GUARD_LAB":"true"},
+                {"HOSTEI_STORAGE_GUARD":"true","HOSTEI_MEMORY_GUARD":"true"}):
+        try:activation_requested(env)
+        except ValueError:pass
+        else:raise RuntimeError("unsafe activation mode accepted")
+    check(activation_requested({"HOSTEI_STORAGE_GUARD":"true","HOSTEI_MEMORY_GUARD":"true","HOSTEI_WINDOW_HEALTH":"true"}),"explicit candidate activation")
     conf=json.loads((p/"config.json").read_text())
     policy=json.loads((good_policy/"policy.json").read_text())
     variants=[]

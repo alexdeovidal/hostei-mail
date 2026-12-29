@@ -1,0 +1,16 @@
+name: Hmail schema2 synthetic prototype
+on:
+  push:
+    branches: [hmail-backup-schema2-prototype]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Compile prototype only
+        run: python3 -m py_compile hostei/production/backup_schema2_prototype.py hostei/production/test_backup_schema2_prototype.py
+      - name: Synthetic version-pinned, retention, CMS, sharding and streaming tests
+        run: python3 hostei/production/test_backup_schema2_prototype.py

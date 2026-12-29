@@ -1,6 +1,7 @@
 """Synthetic-only protected operator stop marker tests."""
 import json,os,pathlib,tempfile,unittest
 from window_root_adapter import stop_marker
+from request_window_stop import request_stop
 class StopMarker(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.parent=pathlib.Path(self.tmp.name);self.parent.chmod(0o700)
@@ -13,6 +14,17 @@ class StopMarker(unittest.TestCase):
         self.assertFalse(stop_marker(self.c))
         self.write({"windowId":self.c["windowId"],"stopRequested":True})
         self.assertTrue(stop_marker(self.c))
+    def test_atomic_writer_idempotent_and_no_overwrite(self):
+        cfg=self.parent/"config.json";cfg.write_text(json.dumps(self.c));cfg.chmod(0o600)
+        self.assertTrue(request_stop(str(cfg)))
+        before=self.path.read_bytes()
+        self.assertFalse(request_stop(str(cfg)))
+        self.assertEqual(before,self.path.read_bytes())
+        self.assertEqual(self.path.stat().st_mode&0o777,0o600)
+        self.path.unlink()
+        self.write({"windowId":"different-window","stopRequested":True})
+        with self.assertRaises(Exception):request_stop(str(cfg))
+        self.assertEqual(json.loads(self.path.read_text())["windowId"],"different-window")
     def test_wrong_or_malformed_scope_fails_closed(self):
         for obj in ({"windowId":"other","stopRequested":True},{"windowId":self.c["windowId"],"stopRequested":False},{"windowId":self.c["windowId"],"stopRequested":True,"extra":1}):
             self.write(obj)

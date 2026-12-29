@@ -1,0 +1,104 @@
+name: Hmail avatar - exact motor integration and restore gate
+on:
+  push:
+    branches: [hmail-profile-photo]
+    paths:
+      - 'hostei/tests/hmail_profile_gate.py'
+      - 'hostei/tests/hmail_profile_ui.mjs'
+      - '.github/workflows/hmail-profile-gate.yml'
+      - 'lib/hmail-profile-photo.ts'
+      - 'hooks/use-own-profile-photo.ts'
+      - 'components/settings/profile-photo-row.tsx'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hmail-profile-gate
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CI: 'true'
+      SENTRYCLI_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+      - name: Download exact previously validated Community motor artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18101322540
+          run-id: 52418965803
+          repository: alexdeovidal/hostei-mail
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hostei-native-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify pinned runtime and prepare test tools before isolation
+        run: |
+          set -euo pipefail
+          python3 -m py_compile hostei/tests/hmail_profile_gate.py
+          node --check hostei/tests/hmail_profile_ui.mjs
+          p="$RUNNER_TEMP/hostei-native-artifact"
+          mkdir "$p"
+          mapfile -t zips < <(find "$RUNNER_TEMP/hostei-native-download" -type f -name '*.zip')
+          test "${#zips[@]}" = 1
+          printf '%s  %s\n' c1f2ec3edebf16b369eba7c964eff5ca4c78a3418195d0720d7055cacbd82b92 "${zips[0]}" | sha256sum -c -
+          unzip -q "${zips[0]}" -d "$p"
+          (cd "$p"; printf '%s  %s\n' ce6e39485910388db8a82d85faa14471c714d2bb38fbe3c59de67fd55aa08464 SHA256SUMS | sha256sum -c -; sha256sum -c SHA256SUMS >/dev/null)
+          docker load -i "$p/images/hostei-motor.tar.gz"
+          test "$(docker image inspect hostei-stalwart:hardened-candidate --format '{{.Id}}')" = sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          python3 -m venv /tmp/hostei-native-venv
+          /tmp/hostei-native-venv/bin/pip install boto3==1.40.70
+          npm ci
+          google-chrome --version
+          docker pull ghcr.io/getmoto/motoserver:5.1.18
+      - name: Build candidate production webmail from exact commit
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --build-arg NEXT_PUBLIC_HOSTEI_VISUAL=1 --build-arg NEXT_PUBLIC_DEFAULT_LOCALE=pt --build-arg GIT_COMMIT="$GITHUB_SHA" --build-arg BULWARK_BUILD_SEED="$GITHUB_SHA" -t hostei-webmail:profile-gate .
+          test "$(docker image inspect hostei-webmail:profile-gate --format '{{.Architecture}}/{{.Os}}|{{.Config.User}}')" = 'amd64/linux|nextjs'
+      - name: Browser, private metadata, two synthetic accounts, quotas and independent encrypted restore
+        run: /tmp/hostei-native-venv/bin/python hostei/tests/hmail_profile_gate.py
+      - name: Export tested candidate image only on success
+        run: |
+          set -euo pipefail
+          tag="hostei-webmail:hmail-photo-${GITHUB_SHA:0:12}"
+          docker tag hostei-webmail:profile-gate "$tag"
+          mkdir -p release
+          printf '%s\n' "$tag" > release/image-tag.txt
+          printf '%s\n' "$GITHUB_SHA" > release/source-commit.txt
+          docker image inspect "$tag" --format '{{.Id}}' > release/image-id.txt
+          docker image inspect "$tag" --format '{{.Architecture}}/{{.Os}}|{{.Config.User}}' > release/runtime.txt
+          docker save "$tag" | gzip -1 > release/hmail-profile-webmail-amd64.tar.gz
+          (cd release && sha256sum hmail-profile-webmail-amd64.tar.gz > SHA256SUMS)
+          cat release/image-id.txt release/source-commit.txt release/SHA256SUMS
+      - name: Upload tested webmail image (never data or keys)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hmail-profile-webmail-amd64
+          path: release/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - name: Synthetic fixture diagnostic only
+        if: failure()
+        run: |
+          docker logs --tail=120 hostei-native-source || true
+          docker logs --tail=120 hostei-native-restored || true
+          docker logs --tail=120 hostei-profile-webmail || true
+      - name: Remove only disposable fixtures
+        if: always()
+        run: |
+          docker rm -fv hostei-profile-webmail hostei-native-source hostei-native-source-moto hostei-native-restored hostei-native-restore-moto hostei-native-wrong hostei-native-corrupt hostei-native-restore-command 2>/dev/null || true
+          for name in source-data source-config wrong-data corrupt-data restored-data; do docker volume rm "hostei-native-$name" 2>/dev/null || true; done
+          docker network rm hostei-native-source-net hostei-native-restore-net 2>/dev/null || true
+          sudo rm -rf "$RUNNER_TEMP/hostei-native-backup-fixture"

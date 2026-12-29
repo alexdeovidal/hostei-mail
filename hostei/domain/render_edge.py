@@ -80,7 +80,7 @@ def build_edge(*, entrypoint, resolver, cidrs, www=False, fixture=False):
             "permanent": False,
         }}
         routers["hboxai-www"] = {
-            "entryPoints": [entrypoint], "rule": "Host(`www.hboxai.com`) && Path(`/`) && Method(`GET`,`HEAD`)",
+            "entryPoints": [entrypoint], "rule": "Host(`www.hboxai.com`) && Path(`/`) && (Method(`GET`) || Method(`HEAD`))",
             "service": "noop@internal", "middlewares": ["hboxai-edge-only", "hboxai-www-redirect"],
             "tls": tls,
         }

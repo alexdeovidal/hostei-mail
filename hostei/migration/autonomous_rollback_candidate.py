@@ -4,7 +4,7 @@ pinned scripts must be independently reviewed: rollback removes only that
 window's accessories, verifier performs independent readback. Existing timer
 must stay armed until independent proof; callback failure never grants access.
 """
-import hashlib,json,os,pathlib,stat,subprocess,re,time,tempfile
+import hashlib,json,os,pathlib,stat,subprocess,re,time,tempfile,selectors
 from envelope_job import private_read
 from source_stream_contract import require
 
@@ -31,6 +31,23 @@ def atomic_evidence(path,obj):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 
+def verify_bounded(path,env,timeout=45):
+    proc=subprocess.Popen([path],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    deadline=time.monotonic()+timeout;out=bytearray()
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout,selectors.EVENT_READ)
+            while True:
+                left=deadline-time.monotonic();require(left>0 and bool(sel.select(left)),"verification timeout")
+                b=os.read(proc.stdout.fileno(),min(4096,8193-len(out)))
+                if not b:break
+                out.extend(b);require(len(out)<=8192,"verification output limit")
+        require(proc.wait(timeout=max(0.1,deadline-time.monotonic()))==0,"verification failed")
+        return bytes(out)
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait()
+        proc.stdout.close()
+
 def execute(plan_path,approved_window):
     """Idempotent only for revoked accessory scopes; failures preserved.
     The independent second timer may repeat this cleanup, never APPEND.
@@ -49,9 +66,7 @@ def execute(plan_path,approved_window):
         q=subprocess.run([rollback],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120,check=False)
         require(q.returncode==0,"rollback failed")
         pinned_script(p["verifyPath"],p["verifySha256"])
-        v=subprocess.run([verify],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=45,check=False)
-        require(v.returncode==0 and len(v.stdout)<=8192,"verification failed")
-        e=json.loads(v.stdout);require(type(e)==dict and set(e)=={"window","keys_revoked","gateway_absent","port_closed","rules_removed","motor_unchanged","pending","verified","manifest_hash"} and e["window"]==approved_window and e["manifest_hash"]==p["manifestHash"],"readback scope")
+        e=json.loads(verify_bounded(verify,env));require(type(e)==dict and set(e)=={"window","keys_revoked","gateway_absent","port_closed","rules_removed","motor_unchanged","pending","verified","manifest_hash"} and e["window"]==approved_window and e["manifest_hash"]==p["manifestHash"],"readback scope")
         require(all(e[x] is True for x in ("keys_revoked","gateway_absent","port_closed","rules_removed","motor_unchanged")) and type(e["pending"])==type(e["verified"])==int and 0<=e["pending"] and 0<=e["verified"] and e["pending"]+e["verified"]<=p["maxMessages"],"unconfirmed rollback")
         atomic_evidence(p["evidencePath"],e);return True
     except Exception:

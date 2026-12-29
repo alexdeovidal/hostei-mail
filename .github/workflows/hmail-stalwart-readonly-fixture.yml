@@ -6,6 +6,9 @@ on:
       - '.github/workflows/hmail-stalwart-readonly-fixture.yml'
       - 'hostei/tests/native_stalwart_readonly_fixture.py'
       - 'hostei/production/stalwart_readonly_adapter.py'
+      - 'hostei/production/backup_receipt_projector.py'
+      - 'hostei/production/test_backup_receipt_projector.py'
+      - 'hostei/production/HMAIL-CANARY-READONLY.md'
 permissions:
   contents: read
 jobs:
@@ -48,3 +51,9 @@ jobs:
         if: always()
         run: |
           docker rm -fv hostei-native-source hostei-native-source-moto hostei-native-restored hostei-native-restore-moto hostei-native-schema2-backup-moto hostei-native-restore-command 2>/dev/null || true
+  signed_receipt_projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: python3 hostei/production/test_backup_receipt_projector.py

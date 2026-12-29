@@ -103,5 +103,6 @@ def verify_readback(plan_result,rows):
         if n["existingId"] is not None:require(q["id"]==n["existingId"],"identity changed")
         expected.add(p)
     extras=[q for p,q in actual.items() if p not in expected]
+    require({q["id"] for q in plan_result["extraDefaults"]}<={q["id"] for q in extras},"existing extra default missing; no deletion")
     require(all(q["totalEmails"]==0 for q in extras),"unmapped nonempty folder")
     return {"mapped":len(expected),"extraEmpty":len(extras),"extraSubscribed":sum(q["isSubscribed"] for q in extras),"completeFolderFidelity":not extras}

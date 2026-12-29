@@ -263,10 +263,10 @@ export function MvTopBar({
         </button>
         <div data-top-bar-part="end" className="flex flex-1 basis-0 items-center justify-end gap-1">
           <PluginActions surface="top-bar-actions" context={TOP_BAR_CONTEXT} compact fold foldMenu buttonClassName={cn(cluster, "px-0")} iconClassName="w-5 h-5" />
+          <HBoxAiRoadmapButton compact />
           {pro.railFolded && (
             <>
-              <HBoxAiRoadmapButton />
-        <NotificationBell placement="below" className={cluster} />
+              <NotificationBell placement="below" className={cluster} />
               <AccountSwitcher variant="header" />
             </>
           )}
@@ -382,6 +382,7 @@ export function MvTopBar({
       <div className="flex-1 min-w-0" />
 
       <div className="flex items-center gap-1 shrink-0">
+        <HBoxAiRoadmapButton />
         <NotificationBell placement="below" className="w-12 h-12 rounded-full" />
         <button
           type="button"

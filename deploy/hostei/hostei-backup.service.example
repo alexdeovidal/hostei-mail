@@ -1,0 +1,16 @@
+# Example only. Operator installs with approved schedule and paths.
+[Unit]
+Description=Hostei encrypted native checkpoint and remote upload
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+NoNewPrivileges=true
+# Replace paths with approved immutable local checkout and private state.
+ExecStart=/usr/local/sbin/hostei-backup-wrapper.sh /opt/hostei/hostei/production/online_backup.py /etc/hostei-mail/backup/backup.json /var/lib/hostei-backup-state
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=infinity

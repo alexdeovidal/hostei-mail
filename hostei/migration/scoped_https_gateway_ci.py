@@ -63,7 +63,7 @@ def main():
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
-        kid,secret=create(admin,alice.aid,GATE+"/32",3600)
+        kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")
@@ -71,34 +71,20 @@ def main():
             p=pathlib.Path(tmp); p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid],"expires":time.time()+900,"port":8443}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid],"expires":time.time()+900,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org"}}))
+            (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
             print("Synthetic gateway runtime image:",image)
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true",image,"python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(pathlib.Path(__file__).with_name("scoped_https_gateway.py").resolve())+":/gateway.py:ro","-v",str(pathlib.Path(__file__).with_name("envelope_receiver.py").resolve())+":/envelope_receiver.py:ro","-v",str(pathlib.Path(__file__).with_name("local_imap_append.py").resolve())+":/local_imap_append.py:ro","-v",str(ledger)+":/run/migration-ledger:rw","--memory","256m","--memory-swap","256m","-e","HOSTEI_SYNTHETIC_FIXTURE=true",image,"python","-B","/gateway.py")
             last=None
             for _ in range(20):
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
                 except (OSError,http.client.HTTPException) as e:last=e;time.sleep(1)
             else:raise RuntimeError("gateway failed to start")
-            folder=c.mailbox("TLS gateway fixture");data=b"Subject: fixture\r\n\r\n"+b"x"*(1024*1024)
-            mid=c.import_msg(folder,io.BytesIO(data),len(data),1700000000,'[]')
-            check(c.digest(mid)==hashlib.sha256(data).hexdigest(),"readback digest mismatch")
-            # Four independent TLS sockets, same read-only client object. Each
-            # stream still uses the isolated per-account token and exact peer.
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                blobs=list(pool.map(lambda _:json.loads(c.request("POST",c.upload,headers={"Content-Type":"message/rfc822"},stream=io.BytesIO(data),length=len(data))),range(4)))
-            check(all(b["size"]==len(data) for b in blobs),"parallel upload size")
-            created=c.call("Email/import",{"emails":{str(i):{"blobId":b["blobId"],"mailboxIds":{folder:True},"keywords":{},"receivedAt":"2023-11-14T22:13:20Z"} for i,b in enumerate(blobs)}})["created"]
-            mids=[v["id"] for v in created.values()]
-            check(len(set(mids))==4,"parallel distinct message IDs")
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                sums=list(pool.map(c.digest,mids))
-            check(sums==[hashlib.sha256(data).hexdigest()]*4,"parallel exact wire readback")
-            check(len(c.call("Email/query",{"filter":{"inMailbox":folder}})["ids"])==5,"parallel multiplicity")
-            print("PASS four parallel pinned TLS uploads and exact MIME readbacks")
-            def envelope(items,account=alice.aid,corrupt=False):
-                records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]
+            folder=alice.mailbox("TLS gateway fixture");data=b"Subject: fixture\r\n\r\n"+b"x"*(1024*1024)
+            def envelope(items,account=alice.aid,corrupt=False,box=None):
+                records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":box or folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]
                 m=json.dumps({"version":1,"accountId":account,"records":records}).encode()
                 payload=struct.pack(">I",len(m))+m+b"".join(raw for _,raw in items)
                 if corrupt:payload=payload[:-1]+bytes([payload[-1]^1])
@@ -112,10 +98,14 @@ def main():
             status,body=envelope(items);check(status==200,"envelope failed")
             verified=json.loads(body)["verified"];check(len(verified)==16 and len({v["destinationId"] for v in verified})==16,"envelope IDs")
             status,body=envelope(items);check(status==200 and json.loads(body)["verified"]==verified,"repeat envelope changed IDs")
-            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==21,"envelope multiplicity")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"envelope multiplicity")
             check(envelope([(17,data)],corrupt=True)[0]==403,"corrupt envelope accepted")
             check(envelope([(18,data)],account=bob.aid)[0]==403,"wrong account accepted")
-            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==21,"negative tests created data")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==16,"negative tests created data")
+            child=alice.call("Mailbox/set",{"create":{"x":{"name":"Migração & arquivos","parentId":folder,"isSubscribed":True}}})["created"]["x"]["id"]
+            stat,_=envelope([(19,data)],box=child);check(stat==200,"nested unicode mailbox failed")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":child}})["ids"])==1,"nested folder mismatch")
+            check(c.bad("/jmap/upload/"+alice.aid,b"fixture")==403,"ordinary upload allowed")
             print("PASS bounded envelope 16 files, duplicate MIME, exact readback, retry same IDs, wrong account and corrupt body refused")
             source_root=p/"source";source_root.mkdir();(source_root/"alice"/"new").mkdir(parents=True)
             idx=p/"source.sqlite";index=sqlite3.connect(idx)
@@ -133,8 +123,15 @@ def main():
             try:send_new(journal,source,ids,c,{"alice":folder},{},b"f"*32)
             except Exception:pass
             else:raise RuntimeError("sender replay not rejected")
-            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==33,"sender repeat changed count")
-            print("PASS actual bounded indexed source sender -> pinned TLS -> local JMAP: %d bytes/%d messages in %.3fs"%(sz,n,time.monotonic()-started))
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==28,"sender repeat changed count")
+            print("PASS actual bounded indexed source sender -> pinned TLS -> local IMAP/JMAP: %d bytes/%d messages in %.3fs"%(sz,n,time.monotonic()-started))
+            mid=verified[0]["destinationId"]
+            # Single-account cumulative >50MB; each separate envelope stays bounded.
+            for n in range(30,33):
+                chunk=b"Subject: fixture large\r\n\r\n"+b"x"*(20*1024*1024)
+                status,body=envelope([(n,chunk)]);check(status==200,"cumulative large envelope failed")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==31,"cumulative count")
+            print("PASS 60 MiB cumulative local IMAP envelopes without ordinary JMAP upload")
             def bad_method(name,args):
                 body=json.dumps({"using":CAP,"methodCalls":[[name,args,"c"]]}).encode()
                 check(c.bad("/jmap/",body)==403,"forbidden method got through")

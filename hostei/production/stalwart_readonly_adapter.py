@@ -51,6 +51,9 @@ def transport(endpoint,auth_header,fixture=False,fixture_host=None):
                 require(r.status==200,"jmap_http_status")
                 raw=r.read(MAX_RESPONSE+1);require(len(raw)<=MAX_RESPONSE,"response_limit")
                 doc=json.loads(raw)
+        except urllib.error.HTTPError as error:
+            if error.code in (401,403):raise AdapterGate('jmap_http_denied') from None
+            raise AdapterGate('jmap_request_failed') from None
         except (urllib.error.URLError,ValueError,TimeoutError):
             raise AdapterGate("jmap_request_failed") from None
         require(isinstance(doc,dict) and isinstance(doc.get("methodResponses"),list) and len(doc["methodResponses"])==1,"jmap_response")

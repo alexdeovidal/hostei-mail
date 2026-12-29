@@ -135,12 +135,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     cfg=json.load(open("/run/migration/config.json"))
-    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port","imap_host","imap_port","account_usernames"})
+    check(set(cfg)=={"source_ip","backend_ip","backend_port","backend_host","host_header","accounts","expires","port","imap_host","imap_port","account_usernames","imap_leaf_sha256"})
     for name in ("source_ip","backend_ip"):check(ipaddress.ip_address(cfg[name]).version==4)
     check(0<cfg["expires"]-time.time()<=3*3600 and 1024<=cfg["port"]<=65535)
     check(cfg["accounts"] and all(re.fullmatch(r"[A-Za-z0-9_-]+",x) for x in cfg["accounts"]))
     check(set(cfg["account_usernames"])==set(cfg["accounts"]) and 1<=cfg["imap_port"]<=65535)
-    check(re.fullmatch(r"[A-Za-z0-9.-]+",cfg["imap_host"]) is not None)
+    check(re.fullmatch(r"[A-Za-z0-9.-]+",cfg["imap_host"]) is not None and re.fullmatch(r"[a-f0-9]{64}",cfg["imap_leaf_sha256"]))
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
     context.load_cert_chain("/run/migration/tls.crt","/run/migration/tls.key")
     s=Gateway(("0.0.0.0",cfg["port"]),cfg)

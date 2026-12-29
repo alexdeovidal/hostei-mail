@@ -389,7 +389,7 @@ def main():
     receipt,stats=build_checkpoint(installation=INSTALL,checkpoint=checkpoint_id,snapshot=snap,
         snapshot_digest=snap.digest,store=WriterWithCustodyProof(writer,recovery),sealer=metadata_sealer,
         index_path=scratch/"writer.sqlite",mode=MODE,horizon=iso(datetime.now(timezone.utc)+timedelta(days=31)),
-        image_ids=IMAGES,part_size=262144,shard_size=2048)
+        image_ids=IMAGES,part_size=262144,shard_size=65536)
     assert pid("hostei-native-source")==initial_pid and ready()
     assert snap.guard(snap.digest)
     stage=ROOT/"restored-staging"

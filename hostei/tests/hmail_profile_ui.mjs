@@ -8,7 +8,7 @@ const A='alice@example.org', B='bob@example.org', PASS='test-pass-123';
 const CORE='urn:ietf:params:jmap:core', MAIL='urn:ietf:params:jmap:mail', META='urn:ietf:params:jmap:metadata';
 const NS='org.bulwarkmail.hmail-profile-photo';
 const stateFile=process.argv[3], mode=process.argv[2];
-assert.ok(['source','restored'].includes(mode) && stateFile);
+assert.ok(['source','post','restored'].includes(mode) && stateFile);
 
 async function jmap(email) {
   const headers={ Authorization:'Basic '+Buffer.from(email+':'+PASS).toString('base64'), 'Content-Type':'application/json' };
@@ -42,7 +42,7 @@ async function jmap(email) {
   return {id,inbox,photo,get,patch};
 }
 
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({channel:'chrome',headless:true});
 const blocked=new Set();
 async function context() {
   const ctx=await browser.newContext({locale:'en-US',serviceWorkers:'block'});
@@ -129,9 +129,11 @@ try {
       for (const ns of inserted) assert.ok((await a.patch(ns,null)).ok);
     }
     // Add a real second synthetic login in the same webmail, not merely fetching a different account ID.
+    const previousId=await switcher(p).getAttribute('data-active-account-id');
     await switcher(p).click();
     await p.getByTestId('add-account').filter({visible:true}).first().click();
     await login(p,B,false);
+    await expect(switcher(p)).not.toHaveAttribute('data-active-account-id',previousId,{timeout:60000});
     row=await profile(p);
     await expect(row.getByTestId('hmail-profile-remove')).toHaveCount(0);
     await expect(ownImg(row)).toHaveCount(0);
@@ -165,7 +167,7 @@ try {
     await p.reload();row=await profile(p);
     await expect(ownImg(row)).toHaveCount(0);
     await ctx.close();
-    console.log('PASS: encrypted native backup restored pre-point private profile, removal verified after restore/reload.');
+    console.log(mode==='post' ? 'PASS: post-checkpoint photo removal on source.' : 'PASS: encrypted native backup restored pre-point private profile, removal verified after restore/reload.');
   }
   console.log('External browser origins rejected before network:',blocked.size);
 } finally {await browser.close();}

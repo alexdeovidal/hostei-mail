@@ -4,6 +4,9 @@ on:
     branches: [hmail-backup-schema2-resume]
     paths:
       - 'hostei/production/hmail_admin_mock.py'
+      - 'hostei/production/hmail_telemetry_mock.py'
+      - 'hostei/production/test_hmail_telemetry_mock.py'
+      - 'hostei/production/HMAIL-TELEMETRIA-READONLY.md'
       - 'hostei/production/test_hmail_admin_mock.py'
       - 'hostei/production/provisioning_pool_mock.py'
       - 'hostei/production/HMAIL-ADMIN-CONTROL-PLANE.md'
@@ -19,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: python3 -m py_compile hostei/production/hmail_admin_mock.py hostei/production/test_hmail_admin_mock.py
       - run: python3 hostei/production/test_hmail_admin_mock.py
+      - run: python3 hostei/production/test_hmail_telemetry_mock.py
       - run: python3 hostei/production/test_provisioning_pool_mock.py
   visual_fixture:
     runs-on: ubuntu-latest

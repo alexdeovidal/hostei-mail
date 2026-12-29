@@ -1,0 +1,97 @@
+name: HBox AI Admin domain exact hostname and security scan
+on:
+  push:
+    branches: [hboxai-admin-domain-staged]
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build official Alpine Python with current security packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull python:3.13-alpine
+          runtime=$(docker image inspect python:3.13-alpine --format '{{index .RepoDigests 0}}')
+          printf '%s\n' "$runtime" | tee "$RUNNER_TEMP/hmail-admin-bases.txt"
+          docker build --build-arg "PY_RUNTIME=$runtime" --file hostei/production/Dockerfile.hmail-admin --tag hboxai-admin-domain:fixture .
+          docker run --rm --entrypoint /usr/local/bin/python3 hboxai-admin-domain:fixture -c "import sys; print(sys.version); assert sys.version_info >= (3,13,16)"
+      - run: docker run --rm --entrypoint /usr/local/bin/python3 -v "$PWD/hostei/production/test_hmail_admin_canary.py:/app/test_hmail_admin_canary.py:ro" hboxai-admin-domain:fixture /app/test_hmail_admin_canary.py
+      - name: Private runtime resource and HTTP gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name hmail-admin-fixture --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus .25 --pids-limit 64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m -p 127.0.0.1:18092:8080 -e HBOXAI_ACCESS_TEAM=fixture -e HBOXAI_ACCESS_AUD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -e HBOXAI_LEGACY_ACCESS_AUD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -e HBOXAI_OWNER_EMAIL=owner@example.invalid -e HBOXAI_OWNER_SUB=12345678-1234-1234-1234-123456789012 -e HBOXAI_TENANT=11111111111111111111111111111111 hboxai-admin-domain:fixture
+          trap 'docker rm -f hmail-admin-fixture' EXIT
+          for i in $(seq 1 30); do test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.hboxai.com' http://127.0.0.1:18092/ || true)" = 403 && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: admin.hboxai.com' http://127.0.0.1:18092/)" = 403
+          test "$(docker port hmail-admin-fixture 8080/tcp)" = '127.0.0.1:18092'
+          docker stats --no-stream --format '{{.MemUsage}} {{.CPUPerc}}' hmail-admin-fixture
+          docker image inspect hboxai-admin-domain:fixture --format '{{.Id}} {{.Size}}'
+      - name: Scan exact immutable image archive before release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hboxai-admin-scan" "$RUNNER_TEMP/hboxai-admin-release"
+          cd "$RUNNER_TEMP/hboxai-admin-scan"
+          docker image inspect hboxai-admin-domain:fixture --format '{{.Id}} {{.Size}}' > "$RUNNER_TEMP/hboxai-admin-release/IMAGE-ID.txt"
+          docker save hboxai-admin-domain:fixture > image.tar
+          download_tool() {
+            local name="$1" ver="$2" asset
+            asset="$name"_"$ver"_linux_amd64.tar.gz
+            local sums="$name"_"$ver"_checksums.txt
+            local url="https://github.com/anchore/$name/releases/download/v$ver"
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 -o "$asset" "$url/$asset"
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 -o "$sums" "$url/$sums"
+            awk -v a="$asset" '$2==a || $2=="*"a {print; n++} END {if(n!=1) exit 1}' "$sums" | sha256sum -c -
+            tar -xzf "$asset" "$name"
+          }
+          download_tool syft 1.58.0
+          download_tool grype 0.124.0
+          export SYFT_CHECK_FOR_APP_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false
+          ./syft scan docker-archive:image.tar -o syft-json=SBOM.json
+          ./grype sbom:SBOM.json -o json > GRYPE.json
+          ./grype db status > DB.txt
+          python3 - <<'PY'
+          import json,collections
+          d=json.load(open("GRYPE.json"));packages={p["name"] for p in json.load(open("SBOM.json"))["artifacts"]}
+          assert packages and not ({"perl-base","perl","bash","dash","curl"} & packages)
+          assert {"pyjwt","cryptography","gunicorn"}<=set(x.lower() for x in packages)
+          print("Exact HBox Admin domain artifact findings:",dict(collections.Counter(m["vulnerability"]["severity"] for m in d["matches"])))
+          blockers=[];residual=[]
+          for m in d["matches"]:
+              v=m["vulnerability"];a=m["artifact"];severity=v["severity"]
+              item=[v["id"],a["name"],a["version"],severity,v.get("fix",{}).get("state")]
+              if severity=="Critical" or (severity=="High" and v.get("fix",{}).get("state")=="fixed"):blockers.append(item)
+              elif severity=="High":
+                  residual.append(item)
+                  if (v["id"],a["name"]) not in {("CVE-2026-154740","sqlite-libs"),("CVE-2026-154739","sqlite-libs")}:blockers.append(item)
+          print("Critical/fixable High/new unreviewed High blockers:",blockers)
+          print("Prior documented residual High:",residual)
+          assert not blockers,"release_blocked"
+          PY
+          gzip -c image.tar > "$RUNNER_TEMP/hboxai-admin-release/image.tar.gz"
+          cp "$RUNNER_TEMP/hmail-admin-bases.txt" "$RUNNER_TEMP/hboxai-admin-release/BASES.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/hboxai-admin-release/SOURCE.txt"
+          cd "$RUNNER_TEMP/hboxai-admin-release"
+          sha256sum image.tar.gz IMAGE-ID.txt BASES.txt SOURCE.txt > SHA256SUMS
+          cat IMAGE-ID.txt SHA256SUMS SOURCE.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hboxai-admin-domain-scan
+          path: |
+            ${{ runner.temp }}/hboxai-admin-scan/SBOM.json
+            ${{ runner.temp }}/hboxai-admin-scan/GRYPE.json
+            ${{ runner.temp }}/hboxai-admin-scan/DB.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hboxai-admin-domain-image
+          path: ${{ runner.temp }}/hboxai-admin-release/
+          if-no-files-found: error
+          retention-days: 7

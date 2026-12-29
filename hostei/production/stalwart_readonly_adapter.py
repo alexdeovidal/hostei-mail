@@ -79,3 +79,13 @@ class CountAdapter:
         return {"account_objects":payload["total"],"domain_count":1,
                 "account_usage_bytes":None,"quota_bytes":None,"queue_depth":None,
                 "abuse_counters":None,"source":"STALWART_QUERY_ONLY"}
+
+
+class StalwartCountProvider:
+    """Bridge provider adapter; no generic endpoint. Binding vps checked too."""
+    def __init__(self,adapter,vps):
+        require(isinstance(vps,str) and ID.fullmatch(vps),"vps_binding")
+        self._adapter=adapter;self._vps=vps
+    def mail_counters(self,installation,tenant,vps):
+        require(vps==self._vps,"vps_scope")
+        return self._adapter.accounts(installation,tenant)

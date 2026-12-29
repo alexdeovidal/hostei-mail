@@ -4,6 +4,8 @@ on:
     branches: [hostei-source-stream-contract]
     paths:
       - 'hostei/migration/scoped_key_ci.py'
+      - 'hostei/migration/indexed_jmap_runner.py'
+      - 'hostei/migration/indexed_jmap_ci.py'
       - 'hostei/migration/source_stream_contract.py'
       - 'hostei/migration/test_source_stream_contract.py'
       - 'hostei/migration/maildir_stream_fixture.py'
@@ -88,6 +90,7 @@ jobs:
         run: |
           export FIXTURE_SOURCE_IP=$(docker network inspect hostei-migration-net --format '{{(index .IPAM.Config 0).Gateway}}')
           python3 hostei/migration/scoped_key_ci.py
+          python3 hostei/migration/indexed_jmap_ci.py
           python3 -m unittest discover -s hostei/migration -p test_source_stream_contract.py
       - name: Logs somente sintéticos
         if: failure()

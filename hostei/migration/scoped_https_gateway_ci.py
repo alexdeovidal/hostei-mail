@@ -65,6 +65,7 @@ def main():
     try:
         docker("network","connect","--ip",BACKEND,NETWORK,"hostei-migration-dest")
         kid,secret=create(admin,alice.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
+        kid_b,secret_b=create(admin,bob.aid,GATE+"/32",3600,("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","jmapMailboxGet","jmapEmailGet","jmapEmailQuery","jmapEmailChanges","jmapBlobGet"))
         # An ordinary direct/other proxy peer cannot use this credential.
         from scoped_key_ci import unauthorized
         check(unauthorized(secret),"public path accepted gateway credential")
@@ -72,7 +73,7 @@ def main():
             p=pathlib.Path(tmp); p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644) # disposable fixture only; production 0400 owned by runtime UID
-            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid],"expires":time.time()+900,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
+            (p/"config.json").write_text(json.dumps({"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[alice.aid,bob.aid],"expires":time.time()+900,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{alice.aid:"alice@example.org",bob.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}))
             (p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();ledger.chmod(0o777) # synthetic disposable only; production owned UID2000 mode0700
             image=docker("image","inspect","python:3.12-slim","--format","{{.Id}}")
@@ -88,14 +89,15 @@ def main():
             check(wrong_pin.returncode!=0 and b"local IMAP migration rejected" in wrong_pin.stderr,"wrong backend leaf accepted")
             print("PASS wrong backend IMAP leaf rejected before authentication")
             folder=alice.mailbox("TLS gateway fixture");data=b"Subject: fixture\r\n\r\n"+b"x"*(1024*1024)
-            def envelope(items,account=alice.aid,corrupt=False,box=None):
+            def envelope(items,account=alice.aid,corrupt=False,box=None,client=None):
+                client=client or c
                 records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":box or folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]
                 m=json.dumps({"version":1,"accountId":account,"records":records}).encode()
                 payload=struct.pack(">I",len(m))+m+b"".join(raw for _,raw in items)
                 if corrupt:payload=payload[:-1]+bytes([payload[-1]^1])
-                conn=c.conn()
+                conn=client.conn()
                 try:
-                    conn.request("POST","/migration/envelope",body=payload,headers={"Host":"mail.example.org:8443","Authorization":c.auth,"Content-Type":"application/vnd.hostei.mail-envelope"})
+                    conn.request("POST","/migration/envelope",body=payload,headers={"Host":"mail.example.org:8443","Authorization":client.auth,"Content-Type":"application/vnd.hostei.mail-envelope"})
                     response=conn.getresponse();return response.status,response.read()
                 finally:conn.close()
             # 16 distinct source receipts with duplicate MIME content.
@@ -155,6 +157,31 @@ def main():
             bad_method("Email/set",{"accountId":alice.aid,"destroy":[mid]})
             check(c.bad("/admin")==403,"admin path allowed")
             check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"cross-account blob path allowed")
+            from scoped_https_gateway import Gateway
+            g=Gateway(("127.0.0.1",0),{})
+            try:
+                g.reserve_envelope(alice.aid,32*1024*1024)
+                for target,size in ((alice.aid,1),(bob.aid,33*1024*1024)):
+                    try:g.reserve_envelope(target,size)
+                    except ValueError:pass
+                    else:raise RuntimeError("same-account or budget reservation accepted")
+                g.reserve_envelope(bob.aid,32*1024*1024)
+                try:g.reserve_envelope("third",1)
+                except ValueError:pass
+                else:raise RuntimeError("third concurrent envelope accepted")
+                g.release_envelope(bob.aid);g.release_envelope(alice.aid)
+            finally:g.server_close()
+            cb=GatewayClient(secret_b,p/"tls.crt",bob.aid);bf=bob.mailbox("Second exclusive fixture")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                one=pool.submit(envelope,[(100+i,data) for i in range(8)])
+                two=pool.submit(envelope,[(200+i,data) for i in range(8)],bob.aid,False,bf,cb)
+                for f in (one,two):
+                    status,body=f.result();check(status==200 and len(json.loads(body)["verified"])==8,"dual account envelope failed")
+            check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==39,"alice isolation mismatch")
+            check(len(cb.call("Email/query",{"filter":{"inMailbox":bf},"limit":100})["ids"])==8,"bob isolation mismatch")
+            check(envelope([(501,data)],bob.aid,False,bf,c)[0]==403,"alice token accepted bob payload")
+            check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"alice token accepted bob download")
+            print("PASS two authenticated accounts simultaneously, same-account exclusivity, total payload budget and cross-account negative tests")
             probe="import ssl,http.client\ntry:\n c=http.client.HTTPSConnection('"+GATE+"',8443,timeout=4,context=ssl.create_default_context(cafile='/cert')); c.request('GET','/jmap/session',headers={'Host':'mail.example.org:8443','Authorization':'Bearer API_fake','X-Forwarded-For':'"+SOURCE+"'}); r=c.getresponse(); assert r.status==403; print('OUTSIDER_DENIED_HTTP')\nexcept (ssl.SSLError,ConnectionResetError,http.client.RemoteDisconnected,BrokenPipeError): print('OUTSIDER_DENIED_TLS')"
             result=subprocess.run(["docker","run","--rm","--network",NETWORK,"--ip","172.28.199.4","-v",str(p/"tls.crt")+":/cert:ro",image,"python","-c",probe],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             if result.returncode!=0:print("SYNTHETIC_OUTSIDER_ERROR",result.returncode,result.stderr.decode(errors="replace")[-1000:])
@@ -162,6 +189,8 @@ def main():
             print("PASS exact engine: isolated gateway peer, TLS CA verification, wire readback, denied other peer, spoofed forwarding header, cross-account, admin, send and destroy")
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
+            out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
+            check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
     finally:
         subprocess.run(["docker","logs","hostei-fixture-gateway"])
         subprocess.run(["docker","rm","-f","hostei-fixture-gateway"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

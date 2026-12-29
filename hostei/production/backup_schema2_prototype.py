@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
@@ -83,6 +85,15 @@ def scope(installation):
 def checkpoint_prefix(installation, checkpoint):
     need(isinstance(checkpoint, str) and CHECKPOINT.fullmatch(checkpoint), "checkpoint_id")
     return scope(installation) + checkpoint + "/"
+
+def validate_retention(ckpt,mode,horizon):
+    need(mode in ("COMPLIANCE","GOVERNANCE"),"retention_mode")
+    need(isinstance(ckpt,str) and CHECKPOINT.fullmatch(ckpt),"checkpoint_id")
+    try:
+        start=datetime.strptime(ckpt.split("-")[0],"%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except (ValueError,OverflowError):
+        raise GateError("checkpoint_time") from None
+    need(utc(horizon)>=start+timedelta(days=30),"retention_horizon")
 
 def safe_path(value):
     return (isinstance(value, str) and 0 < len(value) <= 2048 and
@@ -240,6 +251,11 @@ class Index:
     containing all rows in Python RAM. Scratch file must be root-private."""
     def __init__(self, path: Path):
         need(not path.exists(), "index_must_be_new")
+        parent=path.parent.lstat()
+        need(stat.S_ISDIR(parent.st_mode) and parent.st_uid==os.getuid() and
+             parent.st_mode&0o077==0,"index_private_scratch_required")
+        fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_WRONLY,0o600)
+        os.close(fd)
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA page_size=4096")
         self.db.execute("PRAGMA cache_size=-8192")
@@ -338,7 +354,10 @@ def validate_record(record, item, prefix, mode, horizon, part_size):
 def reuse_from_catalog(item,catalog,store,prefix,mode,horizon,part_size):
     """Only a signed catalog and exact source-version match may supply bytes.
     Without retention proof for *new* horizon, copy anew; never claim reuse."""
-    if catalog is None:
+    # First version deliberately deduplicates only remote immutable blobs.
+    # Native checkpoint chunks/manifests/key/config capsules are freshly
+    # copied for every checkpoint, independent of caller source IDs.
+    if catalog is None or item["kind"]!="blob":
         return None
     old=catalog.lookup(item)
     if old is None:
@@ -430,6 +449,7 @@ def validate_receipt(receipt,installation):
     exact_fields(receipt,("schema","installation","checkpoint","snapshot_sha256","root","mode","horizon"),"receipt_fields")
     need(receipt["schema"]==2 and receipt["installation"]==installation and check_digest(receipt["snapshot_sha256"]),"receipt_identity")
     prefix=checkpoint_prefix(installation,receipt["checkpoint"])
+    validate_retention(receipt["checkpoint"],receipt["mode"],receipt["horizon"])
     r=Ref.parse(receipt["root"],prefix,receipt["mode"],receipt["horizon"],MAX_ROOT)
     need(r.key==prefix+"COMPLETE.json","wrong_root_marker")
     return prefix,r
@@ -442,7 +462,8 @@ def build_checkpoint(*,installation,checkpoint,snapshot,snapshot_digest,store,se
     need(image_ids=={"motor":MOTOR_ID,"webmail":WEB_ID},"unapproved_image_ids")
     need(type(part_size) is int and 1024<=part_size<=MAX_PART,"part_size")
     need(check_digest(snapshot_digest) and snapshot.guard(snapshot_digest) is True,"snapshot_guard")
-    need(mode in ("COMPLIANCE","GOVERNANCE") and utc(horizon)>=datetime.now(timezone.utc)+timedelta(days=30),"retention_horizon")
+    validate_retention(checkpoint,mode,horizon)
+    need(utc(horizon)>=datetime.now(timezone.utc)+timedelta(days=30),"retention_horizon")
     need(catalog is None or catalog.installation==installation,"catalog_scope")
     prefix=checkpoint_prefix(installation,checkpoint); installation_scope=scope(installation)
     idx=Index(index_path); writer=ShardWriter(store,sealer,prefix,mode,horizon,shard_size)

@@ -83,6 +83,10 @@ def main():
                 try:c=GatewayClient(secret,p/"tls.crt",alice.aid);break
                 except (OSError,http.client.HTTPException) as e:last=e;time.sleep(1)
             else:raise RuntimeError("gateway failed to start")
+            probe_pin="import ssl,sys; sys.path.insert(0,\x27/\x27); from local_imap_append import PinnedImap; ctx=ssl.create_default_context(cafile=\x27/run/migration/imap-ca.pem\x27); PinnedImap(\x27mail.example.org\x27,\x27"+BACKEND+"\x27,993,ctx,\x270\x27*64)"
+            wrong_pin=subprocess.run(["docker","exec","hostei-fixture-gateway","python","-c",probe_pin],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            check(wrong_pin.returncode!=0 and b"local IMAP migration rejected" in wrong_pin.stderr,"wrong backend leaf accepted")
+            print("PASS wrong backend IMAP leaf rejected before authentication")
             folder=alice.mailbox("TLS gateway fixture");data=b"Subject: fixture\r\n\r\n"+b"x"*(1024*1024)
             def envelope(items,account=alice.aid,corrupt=False,box=None):
                 records=[{"ref":hashlib.sha256(("fixture-"+str(i)).encode()).hexdigest(),"sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),"mailboxId":box or folder,"keywords":{"$seen":True},"receivedAt":"2023-11-14T22:13:20Z"} for i,raw in items]

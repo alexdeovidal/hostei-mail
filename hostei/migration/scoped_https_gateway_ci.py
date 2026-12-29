@@ -179,7 +179,7 @@ def main():
                     status,body=f.result();check(status==200 and len(json.loads(body)["verified"])==8,"dual account envelope failed")
             check(len(c.call("Email/query",{"filter":{"inMailbox":folder},"limit":100})["ids"])==39,"alice isolation mismatch")
             check(len(cb.call("Email/query",{"filter":{"inMailbox":bf},"limit":100})["ids"])==8,"bob isolation mismatch")
-            check(envelope([(501,data)],bob.aid,False,bf,c)[0]==403,"alice token accepted bob payload")
+            check(envelope([(501,b"Subject: wrong account\r\n\r\nfixture")],bob.aid,False,bf,c)[0]==403,"alice token accepted bob payload")
             check(c.bad("/jmap/download/"+bob.aid+"/fake/fixture.eml")==403,"alice token accepted bob download")
             print("PASS two authenticated accounts simultaneously, same-account exclusivity, total payload budget and cross-account negative tests")
             probe="import ssl,http.client\ntry:\n c=http.client.HTTPSConnection('"+GATE+"',8443,timeout=4,context=ssl.create_default_context(cafile='/cert')); c.request('GET','/jmap/session',headers={'Host':'mail.example.org:8443','Authorization':'Bearer API_fake','X-Forwarded-For':'"+SOURCE+"'}); r=c.getresponse(); assert r.status==403; print('OUTSIDER_DENIED_HTTP')\nexcept (ssl.SSLError,ConnectionResetError,http.client.RemoteDisconnected,BrokenPipeError): print('OUTSIDER_DENIED_TLS')"

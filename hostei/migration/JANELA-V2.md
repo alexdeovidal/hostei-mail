@@ -11,10 +11,15 @@ depois da autorização específica do titular e comprovação independente.
   simultaneamente); um token efêmero por conta, com IP permitido exclusivo do
   peer interno do gateway, expiração absoluta e método Replace de permissões.
 * Escopo mínimo a provar: authenticate, imapAuthenticate, imapCapability,
-  imapAppend, imapList, imapExamine, imapFetch, jmapMailboxGet, jmapEmailQuery.
+  imapAppend, imapList, imapExamine, imapFetch, jmapMailboxGet, jmapEmailQuery,
+  jmapEmailGet (necessário internamente para anunciar capability Mail na sessão,
+  conforme [session.rs](https://github.com/alexdeovidal/hostei-mail-server/blob/main/crates/jmap/src/api/session.rs);
+  gateway bloqueia externamente o método). O token efêmero é mantido protegido
+  na fonte para o HTTPS e no backend; o motor só o aceita do IP interno
+  exclusivo do gateway, não do IP público nem da fonte diretamente.
   Não conceder admin, master, SELECT de escrita, STORE, COPY/MOVE/DELETE,
-  EXPUNGE, Email/get/changes/blob/download, envio, criação de pasta via
-  gateway ou unlimitedRequests. O gateway só recebe HTTPS do IP /32 aprovado,
+  EXPUNGE, Email/changes/blob/download, envio, criação de pasta via
+  gateway; Email/get negado no HTTP externo apesar da capability interna ou unlimitedRequests. O gateway só recebe HTTPS do IP /32 aprovado,
   sessão/pastas/contagens JMAP e envelope v2; IMAP TLS existe apenas no
   peer interno já autorizado, não é exposto externamente.
 * Até 45min de **trabalho**; não iniciar lote com menos de 240s de margem.

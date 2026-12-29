@@ -198,6 +198,9 @@ def main():
             if os.getenv("HOSTEI_FIXTURE_TOTAL"):
                 from throughput_fixture import benchmark
                 benchmark(p,alice,bob,c,cb,docker,int(os.environ["HOSTEI_FIXTURE_TOTAL"]))
+            if os.getenv("HOSTEI_INTEGRATED_STOP")=="true":
+                from integrated_stop_fixture import exercise
+                exercise(p,alice,bob,c,cb,docker)
             # Synthetic-only fault injection: a real APPEND commits, but the
             # operator deliberately drops its UID acknowledgement before it
             # reaches the receipt ledger. Replay MUST NOT issue second APPEND.

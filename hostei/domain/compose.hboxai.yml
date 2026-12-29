@@ -1,0 +1,49 @@
+# Staged candidate only; NEVER execute before registration + migration/resource gates.
+# Separate project / state / session key; old project and Stalwart untouched.
+name: hboxai-webmail
+services:
+  webmail:
+    image: "${HBOXAI_WEBMAIL_IMAGE:?exact approved local tag}"
+    pull_policy: never
+    user: "1001:0"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:13001:3000"
+    networks:
+      existing_proxy:
+        aliases: [hboxai-webmail]
+    environment:
+      APP_NAME: HBox AI
+      JMAP_SERVER_URL: https://mail.s03.com.br
+      STALWART_FEATURES: "true"
+      ALLOW_CUSTOM_JMAP_ENDPOINT: "false"
+      SOURCE_CODE_URL: https://github.com/alexdeovidal/hostei-mail/tree/464efb132f08389ed597a0499cdff3010734981a
+      COOKIE_SECURE: "true"
+      SESSION_SECRET_FILE: /run/secrets/hboxai-session.key
+      SETTINGS_SYNC_ENABLED: "true"
+      NO_THIRD_PARTY_TRAFFIC: "true"
+      BULWARK_UPDATE_CHECK: "off"
+      BULWARK_TELEMETRY: "off"
+    volumes:
+      - hboxai-webmail-data:/app/data
+      - type: bind
+        source: "${HBOXAI_SESSION_SECRET_FILE:?exclusive host-root key file}"
+        target: /run/secrets/hboxai-session.key
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+networks:
+  existing_proxy:
+    name: hostei-production_default
+    external: true
+volumes:
+  hboxai-webmail-data:

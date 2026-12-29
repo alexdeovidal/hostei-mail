@@ -124,6 +124,7 @@ def fixture_contents(extra=None):
         out[(k,"native/"+k,"v1",len(data))]=data
     out[("blob","production/a","v1",8193)]=b"A"*8193
     out[("blob","production/b","v1",4097)]=b"B"*4097
+    out[("blob","production/c","v1",3072)]=b"Y"*3072
     if extra:
         out.update(extra)
     return out
@@ -220,9 +221,9 @@ class TestSchema2(unittest.TestCase):
             second=FixtureSnapshot(changed)
             prior_puts=self.store.actual_data_puts
             rec2,stats2=self.build(second,horizon=due(32),catalog=reader)
-            self.assertEqual(stats2["copied"],2) # changed A + too-short immutable B
-            self.assertEqual(stats2["reused"],5)
-            self.assertEqual(self.store.actual_data_puts-prior_puts,5) # three + two parts
+            self.assertEqual(stats2["copied"],7) # fresh 5 native/capsules + changed A + short-lock B
+            self.assertEqual(stats2["reused"],1) # unchanged immutable C only
+            self.assertEqual(self.store.actual_data_puts-prior_puts,10) # five + three + two parts
             sink2=StagingSink();self.verify(rec2,sink=sink2)
             self.assertTrue(sink2.committed);self.assertEqual(sink2.finished,second.expected())
             # Previous root and exact refs remain recoverable, never overwritten.

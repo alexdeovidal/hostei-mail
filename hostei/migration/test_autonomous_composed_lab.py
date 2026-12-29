@@ -6,10 +6,11 @@ from test_autonomous_manifest_lab import FakeLane
 class ComposedTest(unittest.TestCase):
     def fixture(self,mode="ok"):
         a,b=FakeLane(1,mode),FakeLane(20);lanes=[];manifest=[]
-        for acct,raw in (("a"*64,a),("b"*64,b)):
+        for raw in (a,b):
+            acct=hashlib.sha256(raw.preflight().encode()).hexdigest()
             rows=[{"id":i,"bytes":7,"rowSha256":digest_row(raw.src.row(i))} for i in raw.order];lanes.append({"accountDigest":acct,"rows":rows,"factory":lambda raw=raw:raw})
             manifest.extend({"account":acct,"ref":hashlib.sha256(canonical([r["id"],r["rowSha256"]])).hexdigest(),"bytes":r["bytes"]} for r in rows)
-        p=Policy("synthetic-compose-0001",hashlib.sha256(canonical(manifest)).hexdigest(),("a"*64,"b"*64),4,28,3700,4600,5800)
+        p=Policy("synthetic-compose-0001",hashlib.sha256(canonical(manifest)).hexdigest(),tuple(x["accountDigest"] for x in lanes),4,28,3700,4600,5800)
         def evidence(_):return {"window":p.window,"manifest_hash":p.manifest_sha256,"keys_revoked":True,"gateway_absent":True,"port_closed":True,"rules_removed":True,"motor_unchanged":True,"verified":4,"pending":0}
         return a,b,p,lanes,evidence
     def invoke(self,d,p,l,e,s=None):
@@ -32,6 +33,14 @@ class ComposedTest(unittest.TestCase):
             o=self.invoke(d,p,l,e);self.assertEqual(o["status"],"RECONCILE_PENDING")
             with self.assertRaises(FileExistsError):self.invoke(d,p,l,e)
             self.assertEqual(a.sent,[1,2])
+    def test_wrong_destination_account(self):
+        a,b,p,l,e=self.fixture();l[0]["factory"]=lambda:FakeLane(1)
+        original=l[0]["factory"]()
+        original.preflight=lambda:"wrong-account"
+        l[0]["factory"]=lambda:original
+        with tempfile.TemporaryDirectory() as d:
+            o=self.invoke(d,p,l,e)
+            self.assertEqual(o["status"],"RECONCILE_PENDING");self.assertEqual(original.sent+b.sent,[])
     def test_manifest_hash_tamper(self):
         a,b,p,l,e=self.fixture();l[0]["rows"][0]["bytes"]=8
         with tempfile.TemporaryDirectory() as d:

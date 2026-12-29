@@ -71,8 +71,8 @@ def connect(client,cfg):
         require("AUTH=XOAUTH2" in i.capabilities)
         require(i.authenticate("XOAUTH2",lambda _:("user="+name+"\x01auth=Bearer "+auth[7:]+"\x01\x01").encode())[0]=="OK")
         if fixture_multiappend():
-            t,caps=i.capability();require(t=="OK" and len(caps)==1)
-            i.capabilities=tuple(caps[0].decode("ascii").upper().split())
+            t,caps=i.capability();require(t=="OK" and caps and isinstance(caps[-1],bytes))
+            i.capabilities=tuple(caps[-1].decode("ascii").upper().split())
             require("MULTIAPPEND" in i.capabilities and "UIDPLUS" in i.capabilities)
             for cap in i.capabilities:
                 if cap.startswith("SAVELIMIT="):require(int(cap.split("=")[1])>=8)

@@ -1,6 +1,8 @@
 """Plan bounded new-only source batches. Protected config is generated locally;
 never embed production hostnames or token values in Git. Python 3.6 compatible.
 This wrapper requires an independently reviewed deployment and approved channel.
+The checked-in Source adapter is synthetic-only; production requires the exact
+locally reviewed domain-pinned adapter. Do not remove that guard in deployments.
 """
 import json,os,re,sqlite3,stat,sys,time
 from source_stream_contract import Source,require
@@ -15,7 +17,7 @@ def private_read(path,max_bytes=1024*1024):
             b=f.read(max_bytes+1);require(len(b)<=max_bytes,"config size");return b
     finally:os.close(fd)
 def plan(index,journal,account,cursor,count=128,byte_cap=MAX_TOTAL):
-    require(1<=count<=MAX_COUNT and 1<=byte_cap<=MAX_TOTAL,"batch bounds")
+    require(1<=count<=MAX_COUNT and MAX_MIME<=byte_cap<=MAX_TOTAL,"batch bounds")
     require(re.fullmatch(r"[A-Za-z0-9_.+@-]+",account) is not None,"invalid account selector")
     require(not journal.execute("SELECT 1 FROM receipts WHERE account=? AND state<>'verified' LIMIT 1",(account,)).fetchone(),"unreconciled prior receipt")
     chosen=[];used=0;last=cursor;oversize=0;existing=0
@@ -37,7 +39,7 @@ def main():
     require(set(c)=={"root","domain","index","journal","account","accountId","tokenFile","ca","hostname","port","peer","boxes","custom","refKey","maxBatches","maxSeconds","maxItems","maxBytes"},"config shape")
     root=os.path.realpath(c["root"]);require(root==c["root"] and os.path.basename(root)==c["domain"],"root/domain mismatch")
     # In production operator pins exact root/domain plus independently verified destination.
-    source=Source(root,c["index"],c["domain"],{c["account"]})
+    source=Source(root,c["index"],c["domain"],{c["account"]}) # production adapter must be explicitly pinned to this exact domain
     idx=sqlite3.connect("file:"+c["index"]+"?mode=ro",uri=True)
     jfd=os.open(c["journal"],os.O_RDWR|os.O_NOFOLLOW)
     try:

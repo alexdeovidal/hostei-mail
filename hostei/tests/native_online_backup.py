@@ -192,6 +192,7 @@ def main():
     run("sudo","chown","2000:2000",str(ROOT/"config.json"))
     run("sudo","chmod","400",str(ROOT/"config.json"))
     run("docker","stop","--time","30","hostei-native-source")
+    run("docker","stop","--time","10","hostei-native-source-moto")
     run("docker","rm","hostei-native-source","hostei-native-source-moto")
     run("docker","network","rm","hostei-native-source-net")
     # Fail-closed on wrong backup key, and corrupted encrypted chunk, in separate new volumes.

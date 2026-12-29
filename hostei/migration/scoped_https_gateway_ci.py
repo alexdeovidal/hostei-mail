@@ -227,6 +227,7 @@ def main():
             check(len(inventory)==8,"legacy folder inventory")
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[ik]})
             check(ik in out[1].get("destroyed",[]),"inventory-only key revoke failed")
+            subprocess.run(["sudo","chown","-R",str(os.getuid())+":"+str(os.getgid()),str(invdir)],check=True)
             print("PASS explicit operator inventory profile, separate read-only token, revocation")
             from reconcile_legacy_uid import reconcile
             stage=sqlite3.connect(p/"legacy-staged.sqlite");old.backup(stage)

@@ -177,6 +177,27 @@ def main():
                 else:raise RuntimeError("third concurrent envelope accepted")
                 g.release_envelope(bob.aid);g.release_envelope(alice.aid)
             finally:g.server_close()
+            if extras:
+                prior=os.environ.get("HOSTEI_SYNTHETIC_FIXTURE")
+                os.environ["HOSTEI_SYNTHETIC_FIXTURE"]="true"
+                g4=Gateway(("127.0.0.1",0),{})
+                try:
+                    for aid in (alice.aid,bob.aid,extras[0][1].aid,extras[1][1].aid):g4.reserve_envelope(aid,16*1024*1024)
+                    try:g4.reserve_envelope("fifth",1)
+                    except ValueError:pass
+                    else:raise RuntimeError("fifth account envelope accepted")
+                    for aid in (alice.aid,bob.aid,extras[0][1].aid,extras[1][1].aid):g4.release_envelope(aid)
+                    g4.reserve_envelope(alice.aid,32*1024*1024)
+                    g4.reserve_envelope(bob.aid,32*1024*1024)
+                    try:g4.reserve_envelope(extras[0][1].aid,1024*1024)
+                    except ValueError:pass
+                    else:raise RuntimeError("aggregate payload cap exceeded")
+                    g4.release_envelope(alice.aid);g4.release_envelope(bob.aid)
+                finally:
+                    g4.server_close()
+                    if prior is None:os.environ.pop("HOSTEI_SYNTHETIC_FIXTURE",None)
+                    else:os.environ["HOSTEI_SYNTHETIC_FIXTURE"]=prior
+                print("PASS four exclusive per-account reservations, fifth denied and same aggregate 64MiB cap")
             cb=GatewayClient(secret_b,p/"tls.crt",bob.aid);bf=bob.mailbox("Second exclusive fixture")
             with ThreadPoolExecutor(max_workers=2) as pool:
                 one=pool.submit(envelope,[(100+i,data) for i in range(8)])

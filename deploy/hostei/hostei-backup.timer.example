@@ -1,0 +1,11 @@
+# DO NOT enable until quiet window, no purge/versions, RPO and drill approved.
+[Unit]
+Description=Hostei backup schedule (operator must set OnCalendar)
+
+[Timer]
+# OnCalendar= APPROVED UTC schedule; intentionally not defined
+Persistent=false
+Unit=hostei-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,20 @@
+name: Hostei v4 exact source TLS loopback proof
+on:
+  push:
+    branches: [hostei-imap-v4-pin-lab]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - name: Exact v4 source client and scoped health TLS
+        run: |
+          set -euo pipefail
+          git diff --exit-code 90041521f56f25141634cb20d21c9440158e82cd HEAD -- hostei/migration/automated_window.py hostei/migration/window_health.py hostei/migration/pinned_https_jmap.py
+          cd hostei/migration
+          python3 -m unittest -v test_leaf_pin_v4.py test_automated_window.py

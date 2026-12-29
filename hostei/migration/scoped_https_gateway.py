@@ -64,10 +64,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             auths=self.headers.get_all("Authorization",[])
             check(len(auths)==1 and re.fullmatch(r"Bearer API_[A-Za-z0-9_-]+",auths[0]))
             check(not self.headers.get_all("Transfer-Encoding",[]) and not self.headers.get_all("Expect",[]))
-            check(len(self.path)<=2048 and not any(c in self.path for c in ("\\","\r","\n","..","%2f","%2F","%5c","%5C")))
+            check(len(self.path)<=2048 and not any(c in self.path for c in ("\\","\r","\n")))
             url=urllib.parse.urlsplit(self.path)
             check(not url.scheme and not url.netloc and not url.fragment)
-            path=url.path; typ=None;body=None;length=0
+            path=url.path;check(".." not in path and "%" not in path);typ=None;body=None;length=0
             if self.command=="GET":
                 check(not self.headers.get_all("Content-Length",[]) or self.headers["Content-Length"]=="0")
                 if path in ("/jmap/session","/.well-known/jmap"):check(not url.query)

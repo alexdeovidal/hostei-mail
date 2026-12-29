@@ -237,7 +237,7 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
     _comment: stalwart
       ? "Bulwark Lite for Stalwart. Read-only inside the Application bundle: to change it, build your own zip (see LITE-README.md). An empty jmapServerUrl means the Stalwart server that serves this page."
       : "Bulwark Lite runtime configuration. Edit and re-upload; no rebuild needed. See LITE-README.md.",
-    appName: (env.LITE_APP_NAME ?? "").trim() || "Bulwark Webmail",
+    appName: env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? "Hmail" : (env.LITE_APP_NAME ?? "").trim() || "Bulwark Webmail",
     jmapServerUrl,
     ...(stalwart || customEndpointSet
       ? { allowCustomJmapEndpoint: parseBool(env.LITE_ALLOW_CUSTOM_ENDPOINT, false, { name: "LITE_ALLOW_CUSTOM_ENDPOINT" }) }
@@ -250,12 +250,12 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
     ...(env.NEXT_PUBLIC_HOSTEI_VISUAL === "1" ? {
       appLogoLightUrl: "/branding/Hostei_Mark.svg",
       appLogoDarkUrl: "/branding/Hostei_Mark.svg",
-      loginLogoLightUrl: "/branding/Hostei_Mark.svg",
-      loginLogoDarkUrl: "/branding/Hostei_Mark.svg",
+      loginLogoLightUrl: "/branding/Hmail_Wordmark_Light.svg",
+      loginLogoDarkUrl: "/branding/Hmail_Wordmark_Dark.svg",
       loginLogoMaxWidth: "200px",
       loginLogoMaxHeight: "60px",
       faviconUrl: "/branding/Hostei_Icon_64.png",
-      sourceCodeUrl: "https://github.com/alexdeovidal/hostei-mail/tree/hostei-visual",
+      sourceCodeUrl: "https://github.com/alexdeovidal/hostei-mail/tree/hmail-branding",
     } : {}),
   };
 }
@@ -328,6 +328,7 @@ export function buildLitePolicy() {
 }
 
 export function buildManifest({ appName, basePath = "", hosteiVisual = false }) {
+  if (hosteiVisual) appName = "Hmail";
   const p = (path) => `${basePath}${path}`;
   return {
     name: appName,

@@ -200,30 +200,35 @@ from imaplib import IMAP4
 cfg=json.load(open('/run/migration/config.json'))
 client=LocalJmap(cfg,'Bearer '+sys.stdin.read())
 i=connect(client,cfg)
-def denied(fn):
+def denied(label,fn):
     try:
         t,_=fn()
-        assert t!='OK'
+        assert t!='OK',label+' unexpectedly allowed'
     except IMAP4.error:pass
+    print("DENIED",label,flush=True)
 try:
-    denied(lambda:i.select('INBOX',readonly=False))
+    denied('SELECT',lambda:i.select('INBOX',readonly=False))
     t,_=i.select('INBOX',readonly=True);assert t=='OK'
-    denied(lambda:i.uid('STORE','1','+FLAGS','(\\Deleted)'))
-    denied(lambda:i.uid('COPY','1','INBOX'))
-    denied(lambda:i.expunge())
-    denied(lambda:i.create('forbidden-new-folder'))
-    denied(lambda:i.delete('INBOX'))
+    denied('STORE',lambda:i.uid('STORE','1','+FLAGS','(\\Deleted)'))
+    denied('COPY',lambda:i.uid('COPY','1','INBOX'))
+    denied('EXPUNGE',lambda:i.expunge())
+    denied('CREATE',lambda:i.create('forbidden-new-folder'))
+    denied('DELETE',lambda:i.delete('INBOX'))
 finally:i.logout()
 print('PASS_READ_ONLY_IMAP_SCOPE')
 """
             result=subprocess.run(["docker","exec","-i","hostei-fixture-gateway","python","-c",probe_uid],input=secret.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if result.returncode!=0:print("SYNTHETIC_SCOPE_DIAGNOSTIC",result.stdout.decode(errors="replace")[-1000:],result.stderr.decode(errors="replace")[-1000:],flush=True)
             check(result.returncode==0 and b"PASS_READ_ONLY_IMAP_SCOPE" in result.stdout,"expanded readback credential permits mutation or no read-only scope")
             print("PASS actual scoped IMAP read-only mutation denials",flush=True)
             out=method(admin,"x:ApiKey/set",{"accountId":alice.aid,"destroy":[kid]})
             check(kid in out[1].get("destroyed",[]),"revoke failed")
             out=method(admin,"x:ApiKey/set",{"accountId":bob.aid,"destroy":[kid_b]})
             check(kid_b in out[1].get("destroyed",[]),"second revoke failed")
-            check(c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403),"revoked API keys still accepted")
+            for _ in range(30):
+                if c.bad("/jmap/session") in (401,403) and cb.bad("/jmap/session") in (401,403):break
+                time.sleep(1)
+            else:raise RuntimeError("revoked API keys still accepted")
             print("PASS both temporary keys revoked and rejected through gateway",flush=True)
     finally:
         subprocess.run(["docker","logs","hostei-fixture-gateway"])

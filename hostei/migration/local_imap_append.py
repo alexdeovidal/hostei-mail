@@ -191,35 +191,51 @@ def stable_receipt(account,mailbox,uidv,uid):
     import json
     return "imap_"+hashlib.sha256(json.dumps([account,mailbox,uidv,uid],separators=(",",":")).encode()).hexdigest()
 def verify_uid(i,path,e,uidv,uid):
-    # EXAMINE (read-only) and BODY.PEEK preserve original flags. The UID tuple
-    # remains stable across JMAP thread merges; no reliance on compound IDs.
-    require(fixture_uidreadback() and uidv.isdigit() and uid.isdigit())
-    t,answer=i.select(i._quote(path),readonly=True)
-    if t!="OK":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
+    return verify_uids(i,path,[(e,uidv,uid)])
+def verify_uids(i,path,records):
+    # EXAMINE + bounded UID FETCH set; preserves flags and cuts command count.
+    require(fixture_uidreadback() and 1<=len(records)<=8)
+    uidvs={v for _,v,_ in records};require(len(uidvs)==1)
+    uidv=next(iter(uidvs));require(uidv.isdigit())
+    expected={u:e for e,_,u in records}
+    require(len(expected)==len(records) and all(u.isdigit() for u in expected))
+    require(len(records)==1 or sum(e["size"] for e,_,_ in records)<=8*1024*1024)
+    if getattr(i,"_fixture_selected",None)!=(path,uidv):
+        t,answer=i.select(i._quote(path),readonly=True)
+        if t!="OK":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
+        require(t=="OK")
+        values=i.response("UIDVALIDITY")[1]
+        require(len(values)==1 and values[0]==uidv.encode())
+        i._fixture_selected=(path,uidv)
+    t,rows=i.uid("FETCH",",".join(expected),"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")
+    if t!="OK":print("SYNTHETIC_FETCH_FAILURE",t,flush=True)
     require(t=="OK")
-    values=i.response("UIDVALIDITY")[1]
-    require(len(values)==1 and values[0]==uidv.encode())
-    t,rows=i.uid("FETCH",uid,"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")
-    require(t=="OK")
-    literals=[row for row in rows if isinstance(row,tuple)]
-    require(len(literals)==1)
-    h,data=literals[0];require(type(data)==bytes and len(data)==e["size"] and hashlib.sha256(data).hexdigest()==e["sha256"])
-    # Some servers place metadata after the literal; join only protocol suffix,
-    # never payload or unbounded additional data.
-    tail=b" ".join(row for row in rows if isinstance(row,bytes))
-    h=h+b" "+tail
-    u=re.search(rb"(?:^|[ (])UID (\d+)(?:[ )]|$)",h)
-    sz=re.search(rb"(?:^|[ (])RFC822\.SIZE (\d+)(?:[ )]|$)",h)
-    dt=re.search(rb'INTERNALDATE "([^"]+)"',h)
-    require(u and u.group(1)==uid.encode() and sz and int(sz.group(1))==e["size"] and dt)
-    stamp=datetime.datetime.strptime(dt.group(1).decode("ascii").strip(),"%d-%b-%Y %H:%M:%S %z").astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    require(stamp==e["receivedAt"])
-    mapping={"\\seen":"$seen","\\answered":"$answered","\\flagged":"$flagged","\\draft":"$draft"}
-    kws={}
-    for raw in imaplib.ParseFlags(h):
-        k=raw.decode("ascii").lower()
-        if k in ("\\recent","$hasattachment","$hasnoattachment"):continue
-        require(k in mapping or not k.startswith("\\"))
-        kws[mapping.get(k,k)]=True
-    require(kws==e["keywords"])
-    return stable_receipt("","",uidv,uid) # metadata proof; caller binds account+mailbox
+    literals=[]
+    for row in rows:
+        if isinstance(row,tuple):
+            require(len(row)==2 and isinstance(row[0],bytes) and isinstance(row[1],bytes))
+            literals.append([row[0],row[1]])
+        elif isinstance(row,bytes):
+            require(literals and len(row)<=4096);literals[-1][0]+=b" "+row
+        else:require(row is None)
+    require(len(literals)==len(records))
+    found=set()
+    for h,data in literals:
+        u=re.search(rb"(?:^|[ (])UID (\d+)(?:[ )]|$)",h)
+        sz=re.search(rb"(?:^|[ (])RFC822\.SIZE (\d+)(?:[ )]|$)",h)
+        dt=re.search(rb'INTERNALDATE "([^"]+)"',h)
+        require(u and sz and dt)
+        uid=u.group(1).decode();require(uid in expected and uid not in found);found.add(uid)
+        e=expected[uid];require(len(data)==int(sz.group(1))==e["size"] and hashlib.sha256(data).hexdigest()==e["sha256"])
+        stamp=datetime.datetime.strptime(dt.group(1).decode("ascii").strip(),"%d-%b-%Y %H:%M:%S %z").astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        require(stamp==e["receivedAt"])
+        mapping={"\\seen":"$seen","\\answered":"$answered","\\flagged":"$flagged","\\draft":"$draft"}
+        kws={}
+        for raw in imaplib.ParseFlags(h):
+            k=raw.decode("ascii").lower()
+            if k in ("\\recent","$hasattachment","$hasnoattachment"):continue
+            require(k in mapping or not k.startswith("\\"))
+            kws[mapping.get(k,k)]=True
+        require(kws==e["keywords"])
+    require(found==set(expected))
+    return True

@@ -1,0 +1,119 @@
+name: Hostei Mail - runtime hardened candidato
+on:
+  push:
+    branches: [hostei-runtime-hardening]
+    paths:
+      - 'hostei/hardening/**'
+      - '.github/workflows/hostei-runtime-hardening.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hostei-runtime-hardening
+  cancel-in-progress: true
+jobs:
+  hardened:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alexdeovidal/hostei-mail-server
+          ref: 64f953dd8326d7115c891a177df47ca559603240
+          path: .hostei-server
+          persist-credentials: false
+      - name: Baixar ZIP candidato exato (não recompilar)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: 18100886547
+          run-id: 52405983907
+          repository: alexdeovidal/hostei-mail
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hostei-hardening/download
+          skip-decompress: true
+          digest-mismatch: error
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.5
+      - name: Conferir checksum e binário; verificar base assinada e ligação ELF
+        run: |
+          bash -n hostei/hardening/prepare.sh
+          bash -n hostei/hardening/scan-package.sh
+          python3 -m py_compile hostei/hardening/hardened_smoke.py
+          bash hostei/hardening/prepare.sh
+      - name: Provar árvore de features Community sem compilar
+        working-directory: .hostei-server
+        run: |
+          set -euo pipefail
+          e="$RUNNER_TEMP/hostei-hardening/output/evidence"
+          test "$(git rev-parse HEAD)" = 64f953dd8326d7115c891a177df47ca559603240
+          rustc --version > "$e/RUST_TOOLCHAIN.txt"
+          cargo --version >> "$e/RUST_TOOLCHAIN.txt"
+          sha256sum Cargo.lock >> "$e/RUST_TOOLCHAIN.txt"
+          cargo tree --locked --target x86_64-unknown-linux-gnu -p stalwart --no-default-features --features 'rocks s3' -e normal,build > "$e/selected-cargo-tree.txt"
+          cargo tree --locked --target x86_64-unknown-linux-gnu -p stalwart --no-default-features --features 'rocks s3' -e features > "$e/selected-feature-tree.txt"
+          test -s "$e/selected-cargo-tree.txt"
+          test -s "$e/selected-feature-tree.txt"
+          if grep -Eq 'lz4_flex v0\.10\.0([[:space:]]|$)' "$e/selected-cargo-tree.txt" "$e/selected-feature-tree.txt"; then
+            echo 'lz4_flex v0.10.0 PRESENTE; não liberar' | tee "$e/LZ4_FEATURE_EVIDENCE.txt"
+          else
+            echo 'lz4_flex v0.10.0 AUSENTE na árvore selecionada, fonte e Cargo.lock exatos, target x86_64, rocks+s3, sem default. Achado de lockfile preservado, revisão humana necessária.' | tee "$e/LZ4_FEATURE_EVIDENCE.txt"
+          fi
+      - name: Bootstrap descartável com binário original
+        run: |
+          bash integration/stalwart/prepare-stalwart-cli.sh
+          docker build --build-arg STALWART_IMAGE=hostei-stalwart:64f953dd8326 -t hostei-stalwart:original-fixture integration/stalwart
+          docker network create hostei-hardening-net
+          docker volume create hostei-hardening-data
+          docker volume create hostei-hardening-config
+          docker run -d --name bulwark-it-stalwart --network hostei-hardening-net -p 127.0.0.1:1025:587 -p 127.0.0.1:1143:143 -v hostei-hardening-data:/var/lib/stalwart -v hostei-hardening-config:/etc/stalwart -e STALWART_RECOVERY_ADMIN=admin:bootstrap-secret -e TEST_ACCOUNT_PASSWORD=test-pass-123 hostei-stalwart:original-fixture
+          docker run -d --name hostei-moto --network hostei-hardening-net -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          python3 -m venv /tmp/hostei-hardening-venv
+          /tmp/hostei-hardening-venv/bin/pip install boto3==1.40.70
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5000/ >/dev/null && docker exec bulwark-it-stalwart curl -fsS -u alice@example.org:test-pass-123 http://127.0.0.1:8080/jmap/session >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Validar original fixture e runtime hardened real
+        run: |
+          set -euo pipefail
+          /tmp/hostei-hardening-venv/bin/python hostei/tests/s3_smoke.py
+          PYTHONPATH=hostei/tests /tmp/hostei-hardening-venv/bin/python hostei/hardening/hardened_smoke.py | tee "$RUNNER_TEMP/hostei-hardening/output/evidence/HARDENED_SMOKE.txt"
+      - name: Reescaneamento e pacote exato
+        run: bash hostei/hardening/scan-package.sh
+      - name: Artefato hardened candidato
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-hardened-amd64-candidate
+          path: ${{ runner.temp }}/hostei-hardening/output/
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Evidências independentes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hostei-hardened-evidence
+          path: ${{ runner.temp }}/hostei-hardening/output/evidence/
+          retention-days: 2
+          compression-level: 6
+          if-no-files-found: error
+      - name: Digests da entrega candidata
+        run: |
+          echo "Artifact id: ${{ steps.candidate.outputs.artifact-id }}"
+          echo "Artifact digest: ${{ steps.candidate.outputs.artifact-digest }}"
+      - name: Logs sintéticos em falha
+        if: failure()
+        run: |
+          for c in bulwark-it-stalwart hostei-hardened-test hostei-hardened-fresh; do docker logs --tail=100 "$c" 2>&1 || true; done
+      - name: Limpar somente recursos descartáveis
+        if: always()
+        run: |
+          docker rm -fv bulwark-it-stalwart hostei-hardened-test hostei-hardened-fresh hostei-moto 2>/dev/null || true
+          docker volume rm hostei-hardening-data hostei-hardening-config 2>/dev/null || true
+          docker network rm hostei-hardening-net 2>/dev/null || true

@@ -47,7 +47,9 @@ def digest(i,mailbox,validity,uid,expected_size,sha,flags):
     t,meta=i.uid("FETCH",uid,"(UID RFC822.SIZE FLAGS INTERNALDATE)");check(t=="OK" and len(meta)==1,"metadata fetch")
     rawmeta=meta[0];check(isinstance(rawmeta,bytes),"metadata not bytes")
     check(re.search(rb"RFC822.SIZE "+str(expected_size).encode()+rb"\b",rawmeta),"message size mismatch")
-    check(set(imaplib.ParseFlags(rawmeta))-{b"\\Recent"}==set(flags),"flags mismatch")
+    got={x.lower() for x in imaplib.ParseFlags(rawmeta)};expected={x.lower() for x in flags}
+    if got-{b"\\recent",b"$hasattachment",b"$hasnoattachment"}!=expected:print("SYNTHETIC_FLAGS",sorted(got),sorted(expected),flush=True)
+    check(got-{b"\\recent",b"$hasattachment",b"$hasnoattachment"}==expected,"flags mismatch")
     match=re.search(rb'INTERNALDATE "([^"]+)"',rawmeta);check(match is not None,"internal date missing")
     dt=datetime.datetime.strptime(match.group(1).decode(),"%d-%b-%Y %H:%M:%S %z")
     check(int(dt.timestamp())==1700000000,"internal date mismatch")

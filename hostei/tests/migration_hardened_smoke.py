@@ -101,7 +101,7 @@ def fixture():
         append(src,"INBOX",raw,DATE,("\\Seen",))
         append(src,"INBOX",msg("answer-marker"),DATE2,("\\Answered",))
         append(src,"INBOX",msg("deleted-marker"),DATE,("\\Deleted",))
-        append(src,"Arquivo",msg("flagged-marker"),DATE,("\\Flagged",))
+        append(src,"Arquivo",msg("flagged-marker"),DATE,("\\Flagged","hosteikeyword"))
         append(src,"Arquivo/2025",msg("nested-marker"),DATE2)
     return hashlib.sha256(attachment).hexdigest()
 
@@ -219,11 +219,12 @@ def main():
         assert src.select("Arquivo",readonly=False)[0]=="OK"
         row=read_folder(src,"Arquivo")[0]
         assert src.select("Arquivo",readonly=False)[0]=="OK"
-        assert src.uid("store",row["uid"],"+FLAGS.SILENT","(\\Seen)")[0]=="OK"
+        assert src.uid("store",row["uid"],"+FLAGS.SILENT","(\\Seen secondkeyword)")[0]=="OK"
         append(src,"INBOX",msg("after-checkpoint"),DATE2)
         results=[delta(src,dst,f) for f in FOLDERS]
         assert sum(r[0] for r in results)==1 and sum(r[1] for r in results)==1
         compare(src,dst)
+        assert {"hosteikeyword","secondkeyword","\\Seen","\\Flagged"}<=set(read_folder(dst,"Arquivo")[0]["flags"]), "Client keywords or flags lost"
         assert all(delta(src,dst,f)[0:2]==(0,0) for f in FOLDERS)
         copied=read_folder(dst,"INBOX")
         parts=[p for r in copied for p in email.message_from_bytes(r["raw"],policy=policy.default).iter_attachments()]

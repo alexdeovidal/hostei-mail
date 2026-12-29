@@ -1,0 +1,28 @@
+name: Hmail backup image-pin fixture
+on:
+  push:
+    branches: [hmail-backup-image-pin-20261229]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Compile gates
+        run: python3 -m py_compile hostei/production/*.py
+      - name: Run synthetic isolated backup and verification fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/hmail-backup-pin-venv
+          /tmp/hmail-backup-pin-venv/bin/pip install boto3==1.40.70
+          docker run -d --name hmail-pin-fixture-moto -p 127.0.0.1:5000:5000 ghcr.io/getmoto/motoserver:5.1.18
+          trap 'docker rm -f hmail-pin-fixture-moto >/dev/null 2>&1 || true' EXIT
+          for n in {1..40}; do
+            if curl -fsS http://127.0.0.1:5000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5000/ >/dev/null
+          /tmp/hmail-backup-pin-venv/bin/python hostei/production/test_backup_fixture.py

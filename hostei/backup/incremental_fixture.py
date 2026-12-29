@@ -188,8 +188,46 @@ class Archive:
         path.unlink() # local synthetic spool only
         require(inventory_digest(self.source)==snap,"source inventory changed before marker")
         marker=canonical({"tenant":self.tenant,"crypto":self.crypto,"id":checkpoint_id,"timestamp":checkpoint_time,
-            "inventorySha":snap[0],"objects":snap[1],"bytes":snap[2],"manifest":{"key":prefix+"/blob-map.jsonl","version":mv,"sha256":h.hexdigest(),"size":size},"retention":retain,"state":"FIXTURE_BLOB_MAP_ONLY"})
+            "inventorySha":snap[0],"objects":snap[1],"bytes":snap[2],"manifest":{"key":prefix+"/segment-index.jsonl","version":mv,"sha256":h.hexdigest(),"size":size},"retention":retain,"state":"FIXTURE_BLOB_MAP_ONLY"})
         import io
         version=self.immutable_put(prefix+"/COMPLETE.json",io.BytesIO(marker),hashlib.sha256(marker).hexdigest(),len(marker),retain)
         with self.db:self.db.execute("INSERT INTO checkpoints VALUES(?,?,?,?)",(checkpoint_id,prefix+"/COMPLETE.json",version,hashlib.sha256(marker).hexdigest()))
         return result
+
+
+def verify_checkpoint(recovery,tenant,crypto,marker_key,marker_version,marker_sha,now):
+    """Independent read-only consumption: no registry/catalog access."""
+    scope(tenant,crypto);require(recovery.tenant==tenant,"recovery scope mismatch")
+    sha,n,mode,until=recovery.inspect(marker_key,marker_version)
+    require(sha==marker_sha and n<=BLOCK and mode=="COMPLIANCE" and until>=now,"marker proof failed")
+    with recovery.open(marker_key,marker_version) as f:m=json.load(f)
+    require(m["tenant"]==tenant and m["crypto"]==crypto and m["state"]=="FIXTURE_BLOB_MAP_ONLY","marker namespace mismatch")
+    retain=m["timestamp"]+30*DAY
+    require(retain==m["retention"] and until>=retain and marker_key=="checkpoint/"+tenant+"/"+crypto+"/"+m["id"]+"/COMPLETE.json","marker policy mismatch")
+    def read_verified(ref):
+        got,size,mode,until=recovery.inspect(ref["key"],ref["version"])
+        require((got,size)==(ref["sha256"],ref["size"]) and mode=="COMPLIANCE" and until>=max(now,retain),"manifest segment proof failed")
+        return recovery.open(ref["key"],ref["version"])
+    count=0;total=0;last="";digest=hashlib.sha256();segment=0
+    prefix="checkpoint/"+tenant+"/"+crypto+"/"+m["id"]
+    require(m["manifest"]["key"]==prefix+"/segment-index.jsonl","manifest namespace mismatch")
+    with read_verified(m["manifest"]) as index:
+        for entry in index:
+            require(len(entry)<=BLOCK,"oversize index line")
+            ref=json.loads(entry)
+            require(ref["key"]==prefix+"/segment-"+str(segment)+".jsonl" and 1<=ref["count"]<=PAGE,"segment index mismatch")
+            segment+=1;segment_count=0
+            with read_verified(ref) as records:
+                for line in records:
+                    require(len(line)<=BLOCK,"oversize record")
+                    r=json.loads(line)
+                    require(r["tenant"]==tenant and r["crypto"]==crypto and r["sourceKey"]>last and r["retainUntil"]==retain,"scope/order/retention mismatch")
+                    i=identity(tenant,crypto,r["sourceKey"],r["sourceVersion"],r["sha256"],r["size"])
+                    require(r["destKey"]=="archive/"+tenant+"/"+crypto+"/"+i,"destination identity mismatch")
+                    sha,n,mode,until=recovery.inspect(r["destKey"],r["destVersion"])
+                    require((sha,n)==(r["sha256"],r["size"]) and mode=="COMPLIANCE" and until>=max(now,retain),"blob proof failed")
+                    digest.update(canonical([r["sourceKey"],r["sourceVersion"],sha,n])+b"\n")
+                    last=r["sourceKey"];count+=1;segment_count+=1;total+=n
+            require(segment_count==ref["count"],"segment count mismatch")
+    require((digest.hexdigest(),count,total)==(m["inventorySha"],m["objects"],m["bytes"]),"checkpoint inventory mismatch")
+    return {"objects":count,"bytes":total,"state":"FIXTURE_VERIFIED"}

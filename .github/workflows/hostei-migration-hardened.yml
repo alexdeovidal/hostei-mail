@@ -62,7 +62,7 @@ jobs:
       - name: Dovecot Maildir sintético
         run: |
           docker build -t hostei-dovecot:fixture .migration-fixture/hostei/tests/dovecot
-          h="$(openssl passwd -6 -salt hostei-ci 'synthetic-Migration-Auth-2026!')"
+          h="$(openssl passwd -6 -salt hosteici 'synthetic-Migration-Auth-2026!')"
           printf 'migrate@example.org:{SHA512-CRYPT}%s\n' "$h" > "$RUNNER_TEMP/hostei-dovecot-users"
           chmod 644 "$RUNNER_TEMP/hostei-dovecot-users"
           docker run -d --name hostei-migration-source -p 127.0.0.1:21143:143 -v "$RUNNER_TEMP/hostei-dovecot-users:/run/fixture-users:ro" hostei-dovecot:fixture

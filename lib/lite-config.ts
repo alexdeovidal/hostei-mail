@@ -69,7 +69,7 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     : [];
 
   return {
-    appName: str(input.appName, '') || 'Webmail',
+    appName: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? 'Hmail' : str(input.appName, '') || 'Webmail',
     jmapServerUrl,
     oauthClientId: '',
     oauthIssuerUrl: '',
@@ -77,10 +77,10 @@ export function applyLiteConfig(raw: unknown, defaults?: { jmapServerUrl?: strin
     oauthResource: '',
     rememberMeEnabled: bool(input.rememberMeEnabled, true),
     faviconUrl: str(input.faviconUrl, '') || '/branding/Bulwark_Favicon.svg',
-    appLogoLightUrl: str(input.appLogoLightUrl, ''),
-    appLogoDarkUrl: str(input.appLogoDarkUrl, ''),
-    loginLogoLightUrl: str(input.loginLogoLightUrl, '') || '/branding/Bulwark_Logo_Color.svg',
-    loginLogoDarkUrl: str(input.loginLogoDarkUrl, '') || '/branding/Bulwark_Logo_White.svg',
+    appLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoLightUrl, ''),
+    appLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hostei_Mark.svg' : str(input.appLogoDarkUrl, ''),
+    loginLogoLightUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Light.svg' : str(input.loginLogoLightUrl, '') || '/branding/Bulwark_Logo_Color.svg',
+    loginLogoDarkUrl: process.env.NEXT_PUBLIC_HOSTEI_VISUAL === '1' ? '/branding/Hmail_Wordmark_Dark.svg' : str(input.loginLogoDarkUrl, '') || '/branding/Bulwark_Logo_White.svg',
     loginCompanyName: str(input.loginCompanyName, ''),
     loginImprintUrl: str(input.loginImprintUrl, ''),
     loginPrivacyPolicyUrl: str(input.loginPrivacyPolicyUrl, ''),

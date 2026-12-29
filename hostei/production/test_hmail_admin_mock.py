@@ -20,7 +20,7 @@ class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.custody=MockCustodian(b"t"*32)
-        self.pool=Pool(Path(self.tmp.name)/"pool.db",self.custody)
+        self.pool=Pool(Path(self.tmp.name)/"pool.db",self.custody,fixture_sequential_http=True)
         slot=fixture_slot(10**10);self.pool.add_attested_slot(slot,self.custody.sign(slot))
         self.app=AdminFixture(self.pool)
         self.ep=make_server("127.0.0.1",0,self.app,handler_class=Quiet)

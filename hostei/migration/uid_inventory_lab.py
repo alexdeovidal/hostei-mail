@@ -29,8 +29,11 @@ def state(i,path):
     uv=int(uvs[0]);nxt=int(nexts[0]);require(0<uv<=4294967295 and 0<nxt<=10_000_000)
     return count,uv,nxt
 
-def folder(i,account,boxid,path):
-    require(os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true")
+def folder(i,account,boxid,path,operator_scope=None):
+    if operator_scope is None:require(os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true")
+    else:
+        import time
+        require(set(operator_scope)=={"accountId","mailboxId","readOnly","expires"} and operator_scope["accountId"]==account and operator_scope["mailboxId"]==boxid and operator_scope["readOnly"] is True and time.time()<operator_scope["expires"] and i._fixture_aid==account)
     first=state(i,path);count,uv,nxt=first;seen=0
     # UID range bounded to 256 identities, no SEARCH or broad FETCH.
     for start in range(1,nxt,256):

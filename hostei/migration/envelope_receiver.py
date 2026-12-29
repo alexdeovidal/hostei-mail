@@ -77,24 +77,38 @@ def receive(stream,length,client,db):
     results={}
     for i,mid in prior.items():verify(client,rec[i],mid);results[i]=mid
     if new:
-        i=imap.connect(client,client.cfg)
+        # At most four distinct authenticated IMAP sessions in ONE account.
+        # Account-level exclusive envelope lock remains held throughout.
+        from concurrent.futures import ThreadPoolExecutor,as_completed
+        sessions=[]
         try:
-            for start in range(0,len(new),16):
-                group=new[start:start+16];before=imap.state(client)
-                with db:
-                    for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
-                for j in group:
-                    require(time.time()<client.cfg["expires"])
-                    e=rec[j];uidv,uid=imap.append(i,boxes[e["mailboxId"]],e,payload[j])
-                    with db:db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,e["ref"]))
-                mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))
-                with db:
-                    for j,mid in zip(group,mapped):
-                        db.execute("UPDATE envelope SET destination=?,state='verified' WHERE account=? AND ref=?",(mid,client.aid,rec[j]["ref"]))
-                        results[j]=mid
+            for _ in range(min(4,len(new))):sessions.append(imap.connect(client,client.cfg))
+            with ThreadPoolExecutor(max_workers=len(sessions)) as pool:
+                for start in range(0,len(new),16):
+                    group=new[start:start+16];before=imap.state(client)
+                    with db:
+                        for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
+                    for offset in range(0,len(group),len(sessions)):
+                        window=group[offset:offset+len(sessions)]
+                        require(time.time()<client.cfg["expires"])
+                        futures={pool.submit(imap.append,sessions[n],boxes[rec[j]["mailboxId"]],rec[j],payload[j]):j for n,j in enumerate(window)}
+                        failure=None
+                        for f in as_completed(futures):
+                            j=futures[f]
+                            try:uidv,uid=f.result()
+                            except BaseException as e:failure=e;continue
+                            with db:db.execute("UPDATE imap_receipt SET uidvalidity=?,uid=? WHERE account=? AND ref=?",(uidv,uid,client.aid,rec[j]["ref"]))
+                        # Never append a further window if any acknowledgement ambiguous.
+                        if failure is not None:raise failure
+                    mapped=imap.match_created(client,[rec[j] for j in group],imap.created(client,before,len(group)))
+                    with db:
+                        for j,mid in zip(group,mapped):
+                            db.execute("UPDATE envelope SET destination=?,state='verified' WHERE account=? AND ref=?",(mid,client.aid,rec[j]["ref"]))
+                            results[j]=mid
         finally:
-            try:i.logout()
-            except Exception:pass
+            for i in sessions:
+                try:i.logout()
+                except Exception:pass
     require(len(results)==len(rec) and len(set(results.values()))==len(rec))
     return [{"ref":e["ref"],"destinationId":results[i],"sha256":e["sha256"],"size":e["size"]} for i,e in enumerate(rec)]
 

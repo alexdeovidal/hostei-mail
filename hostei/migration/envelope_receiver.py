@@ -112,7 +112,9 @@ class LocalJmap:
             if body is not None:h["Content-Length"]=str(len(body))
             c.request(method,path,body=body,headers=h)
             r=c.getresponse()
-            if not 200<=r.status<300:raise ValueError("backend HTTP "+str(r.status))
+            if not 200<=r.status<300:
+                if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":print("SYNTHETIC_BACKEND_STATUS",r.status,r.getheader("Retry-After"),r.read(1024),flush=True)
+                raise ValueError("backend HTTP "+str(r.status))
             if digest:
                 n=0;sha=hashlib.sha256()
                 while True:

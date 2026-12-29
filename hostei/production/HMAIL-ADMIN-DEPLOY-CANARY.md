@@ -16,3 +16,6 @@ Conta Cloudflare `gupag.cloudflareaccess.com` Zero Trust Free, 0/50 lugares, US$
 
 ### Atualização preventiva de dependências
 Não usar artefato anterior: versões iniciais de PyJWT, cryptography e gunicorn possuem advisories/release obsoletos em 2026. Candidato novo usa PyJWT 2.15.1, cryptography 51.0.1, gunicorn 27.0.1 (PyPI upstream atual em 29/12; ver releases https://pypi.org/project/PyJWT/ , https://pypi.org/project/cryptography/ , https://pypi.org/project/gunicorn/ ). Proibir cabeçalhos JWT extras, inclusive crit, jku, x5u e jwk; manter algoritmo RS256 único, JWKS origem fixa e validação de chave RSA. Repetir teste e scan no artefato exato novo. Não liberar anterior mesmo caso scan esteja incompleto.
+
+### Gate scanner – base distroless
+A primeira auditoria exata bloqueou 4 críticos, dois em perl-base e dois nas bibliotecas antigas. Não liberar nenhuma imagem anterior. Python 3.13 Debian13 distroless final, múltiplos estágios separados, base oficial Google assinada/cosign e digest resolvido no CI, evidência BASES.txt/COSIGN.json. Nenhum shell/package manager/perl na camada final; build usa compatível python:3.13-slim-trixie apenas durante CI. Fonte oficial https://github.com/GoogleContainerTools/distroless/blob/main/python3/README.md. Gunicorn sem socket de controle. Repetir teste exato e scan sem relaxar porta/recursos.

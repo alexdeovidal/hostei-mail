@@ -16,8 +16,21 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: docker build --file hostei/production/Dockerfile.hmail-admin --tag hmail-admin-canary:fixture .
-      - run: docker run --rm --entrypoint python -v "$PWD/hostei/production/test_hmail_admin_canary.py:/app/test_hmail_admin_canary.py:ro" hmail-admin-canary:fixture /app/test_hmail_admin_canary.py
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.5
+      - name: Build with signed distroless Debian Python and exact dependency ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull python:3.13-slim-trixie
+          docker pull gcr.io/distroless/python3-debian13:nonroot
+          build=$(docker image inspect python:3.13-slim-trixie --format '{{index .RepoDigests 0}}')
+          runtime=$(docker image inspect gcr.io/distroless/python3-debian13:nonroot --format '{{index .RepoDigests 0}}')
+          printf '%s\n' "$build" "$runtime" | tee "$RUNNER_TEMP/hmail-admin-bases.txt"
+          cosign verify "$runtime" --certificate-oidc-issuer https://accounts.google.com --certificate-identity keyless@distroless.iam.gserviceaccount.com > "$RUNNER_TEMP/hmail-admin-cosign.json"
+          docker build --build-arg "PY_BUILD=$build" --build-arg "PY_RUNTIME=$runtime" --file hostei/production/Dockerfile.hmail-admin --tag hmail-admin-canary:fixture .
+      - run: docker run --rm --entrypoint /usr/bin/python3 -v "$PWD/hostei/production/test_hmail_admin_canary.py:/app/test_hmail_admin_canary.py:ro" hmail-admin-canary:fixture /app/test_hmail_admin_canary.py
       - name: Private runtime resource and HTTP gate
         shell: bash
         run: |
@@ -37,7 +50,9 @@ jobs:
           cd "$RUNNER_TEMP/hmail-admin-artifact"
           docker image inspect hmail-admin-canary:fixture --format '{{.Id}} {{.Size}}' > IMAGE-ID.txt
           docker save hmail-admin-canary:fixture | gzip > image.tar.gz
-          sha256sum image.tar.gz IMAGE-ID.txt > SHA256SUMS
+          cp "$RUNNER_TEMP/hmail-admin-bases.txt" BASES.txt
+          cp "$RUNNER_TEMP/hmail-admin-cosign.json" COSIGN.json
+          sha256sum image.tar.gz IMAGE-ID.txt BASES.txt COSIGN.json > SHA256SUMS
           du -h image.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

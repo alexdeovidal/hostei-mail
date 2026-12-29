@@ -91,6 +91,21 @@ class RootLane:
             self.check_counts()
         finally:os.close(self.lock);self.j.close();self.src.db.close()
 
+def stop_marker(c):
+    """A protected operator request only, checked at scheduler boundaries.
+    File is scoped to the verified rollback evidence directory/window. Missing
+    means continue; malformed, symlink or unsafe ownership fails closed.
+    """
+    parent=pathlib.Path(c["rollbackArmedEvidence"]).parent
+    require(parent.is_absolute() and parent.resolve()==parent,"stop marker directory")
+    st=parent.stat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.geteuid() and not st.st_mode&0o077,"private stop directory")
+    p=parent/"window-stop.json"
+    try:obj=json.loads(private_read(str(p),1024))
+    except FileNotFoundError:return False
+    require(obj=={"windowId":c["windowId"],"stopRequested":True},"invalid stop marker")
+    print("STOP_REQUESTED_BOUNDARY",flush=True)
+    return True
+
 def execute(c):
     now=time.time();pol=dict(POLICY)
     pol.update({"work_seconds":int(c["workUntil"]-now),"drain_seconds":int(c["drainUntil"]-c["workUntil"]),"ttl_seconds":int(c["expires"]-now)})
@@ -102,7 +117,7 @@ def execute(c):
             e=json.loads(private_read(c["completionEvidence"]))
             return e=={"windowId":c["windowId"],"allKeysRevoked":True,"gatewayAbsent":True,"portClosed":True,"rulesRemoved":True,"motorUnchanged":True}
         except (OSError,ValueError):return False
-    return run([lambda lane=lane:RootLane(c,lane) for lane in c["lanes"]],policy=pol,cleanup=cleanup)
+    return run([lambda lane=lane:RootLane(c,lane) for lane in c["lanes"]],policy=pol,cleanup=cleanup,stop_requested=lambda:stop_marker(c))
 
 if __name__=="__main__":
     # Deliberately dry-run only in repository. The actual reviewed deployment

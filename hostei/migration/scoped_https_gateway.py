@@ -135,8 +135,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not b:break
                 self.wfile.write(b)
         except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,json.JSONDecodeError):
+            if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
+                import traceback;traceback.print_exc()
             self.denied()
         except (OSError,http.client.HTTPException,sqlite3.Error):
+            if os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true":
+                import traceback;traceback.print_exc()
             self.close_connection=True
         finally:
             if backend:backend.close()

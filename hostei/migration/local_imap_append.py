@@ -86,6 +86,42 @@ def append(i,path,e,data):
     val=i.response("APPENDUID")[1];require(len(val)==1 and val[0] is not None)
     m=re.fullmatch(rb"(\d+) (\d+)",val[0]);require(m is not None)
     return m.group(1).decode(),m.group(2).decode()
+def fixture_multiappend():
+    import os
+    return os.getenv("HOSTEI_SYNTHETIC_FIXTURE")=="true" and os.getenv("HOSTEI_FIXTURE_MULTIAPPEND")=="true"
+def uid_list(value,count):
+    # RFC 4315 UID-set must be finite, strictly increasing within each range,
+    # exact cardinality; never expand an unbounded claimed range.
+    m=re.fullmatch(rb"(\d+) (\d+(?::\d+)?(?:,\d+(?::\d+)?)*)",value)
+    require(m is not None)
+    ids=[]
+    for token in m.group(2).split(b","):
+        a,*end=token.split(b":");a=int(a);b=int(end[0]) if end else a
+        require(0<a<=b<=4294967295 and b-a+1<=count-len(ids))
+        ids.extend(range(a,b+1))
+    require(len(ids)==count and len(set(ids))==count and int(m.group(1))>0)
+    return [(m.group(1).decode(),str(uid)) for uid in ids]
+def multiappend(i,path,entries,payload):
+    require(fixture_multiappend() and "MULTIAPPEND" in i.capabilities and 1<=len(entries)==len(payload)<=8)
+    if len(entries)==1:return [append(i,path,entries[0],payload[0])]
+    require(sum(map(len,payload))<=8*1024*1024 and all(0<len(x)<=50_000_000 for x in payload))
+    # Synchronizing literals; no ordinary IMAP commands, quota or TLS changes.
+    # NO/BAD/disconnect stays pending. Never assume failure was atomic.
+    tag=i._new_tag()
+    for j,(entry,data) in enumerate(zip(entries,payload)):
+        prefix=tag+b" APPEND "+i._quote(path).encode("ascii") if j==0 else b""
+        header=(flags(entry["keywords"])+" "+internaldate(entry["receivedAt"])+" {"+str(len(data))+"}").encode("ascii")
+        i.send(prefix+b" "+header+b"\r\n")
+        while True:
+            got=i._get_response()
+            require(i.tagged_commands[tag] is None)
+            if got is None:break
+        literal=BoundedLiteral(data);i.send(literal);require(literal.n==len(data))
+    i.send(b"\r\n")
+    typ,_=i._command_complete("APPEND",tag)
+    require(typ=="OK")
+    val=i.response("APPENDUID")[1];require(len(val)==1 and val[0] is not None)
+    return uid_list(val[0],len(entries))
 def state(client):
     return client.call("Email/get",{"ids":[],"properties":["id"]})["state"]
 def created(client,before,n):

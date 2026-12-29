@@ -74,7 +74,7 @@ jobs:
           for row in rows:
               if row["object"]=="NetworkListener" and "imap" in row["value"]:row["value"]["imap"]["useTls"]=True
           rows.append({"@type":"create","object":"Certificate","value":{"fixture":{"certificate":{"@type":"Text","value":(d/"fixture-tls.crt").read_text()},"privateKey":{"@type":"Text","value":(d/"fixture-tls.key").read_text()}}}})
-          p.write_text("\\n".join(json.dumps(x) for x in rows)+"\\n")
+          p.write_text(chr(10).join(json.dumps(x) for x in rows)+chr(10))
           PY
           "$cli" apply --file "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" --quiet
           docker restart hostei-migration-dest

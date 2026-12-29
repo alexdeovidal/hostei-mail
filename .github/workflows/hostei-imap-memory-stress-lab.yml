@@ -113,7 +113,7 @@ jobs:
           python3 - <<'PY'
           import json,pathlib,os
           cfg={"@type":"S3","bucket":"hostei-stress-blobs","region":{"@type":"Custom","url":"http://hostei-stress-delay:5001","region":"us-east-1"},"accessKeyId":{"@type":"Value","value":"test"},"secretKey":{"@type":"Value","secret":"test"},"sessionToken":{"@type":"None"},"verifyAfterWrite":True,"allowInvalidCerts":False,"timeout":5000,"maxRetries":1}
-          pathlib.Path(os.environ["RUNNER_TEMP"],"stress-s3.ndjson").write_text(json.dumps({"@type":"update","object":"BlobStore","value":cfg})+"\\n")
+          pathlib.Path(os.environ["RUNNER_TEMP"],"stress-s3.ndjson").write_text(json.dumps({"@type":"update","object":"BlobStore","value":cfg})+chr(10))
           PY
           cli=integration/stalwart/stalwart-cli
           "$cli" apply --file "$RUNNER_TEMP/stress-s3.ndjson" --quiet

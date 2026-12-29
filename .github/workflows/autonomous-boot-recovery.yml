@@ -1,0 +1,77 @@
+name: Boot mismatch recovery contract (synthetic only)
+on:
+  push:
+    branches: [hostei-autonomous-boot-recovery-lab]
+    paths: ['hostei/migration/boot_recovery_candidate.py','hostei/migration/test_boot_recovery_candidate.py','.github/workflows/autonomous-boot-recovery.yml']
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact boot mismatch contract
+        run: |
+          cd hostei/migration
+          python3 -m unittest -v test_boot_recovery_candidate
+      - name: Exercise actual systemd unit against disposable synthetic previous boot identity
+        run: |
+          set -euo pipefail
+          test "$(cat /proc/1/comm)" = systemd
+          id="hostei-boot-lab-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          root="/var/tmp/$id"
+          sudo install -d -m0700 "$root"
+          cleanup() {
+            sudo systemctl disable --now "$id.service" >/dev/null 2>&1 || true
+            sudo rm -f "/etc/systemd/system/$id.service"
+            sudo systemctl daemon-reload
+          }
+          trap cleanup EXIT
+          sudo env PYTHONPATH="$PWD/hostei/migration" python3 - "$root" <<'PY'
+          import sys,pathlib,hashlib,json
+          from test_autonomous_rollback_candidate import RollbackCandidateTest
+          from test_boot_recovery_candidate import wrap
+          from boot_recovery_candidate import current_boot
+          d=pathlib.Path(sys.argv[1]); state,evidence,q,*_=RollbackCandidateTest().fixture(d,future=True)
+          original="11111111-2222-3333-4444-555555555555"
+          assert current_boot()!=original
+          p,h=wrap(q,original)
+          (d/"pin").write_text(h)
+          PY
+          pin="$(sudo cat "$root/pin")"
+          cat <<EOF | sudo tee "/etc/systemd/system/$id.service" >/dev/null
+          [Unit]
+          Description=Disposable synthetic boot mismatch recovery
+          After=docker.service
+          StartLimitIntervalSec=900
+          StartLimitBurst=5
+          [Service]
+          Type=oneshot
+          Restart=on-failure
+          RestartSec=30s
+          Environment=HOSTEI_AUTONOMOUS_APPROVED=true
+          Environment=PYTHONDONTWRITEBYTECODE=1
+          UMask=0077
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ReadWritePaths=$root
+          TimeoutStartSec=180
+          ExecStart=/usr/bin/python3 $PWD/hostei/migration/boot_recovery_candidate.py $root/boot-plan $pin
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          sudo systemd-analyze verify "/etc/systemd/system/$id.service"
+          sudo systemctl daemon-reload
+          sudo systemctl enable "$id.service"
+          sudo systemctl start "$id.service"
+          test "$(sudo systemctl show "$id.service" -p ExecMainStatus --value)" = 0
+          sudo test -f "$root/synthetic-revoked"
+          sudo test -f "$root/evidence"
+          sudo systemctl start "$id.service"
+          test "$(sudo systemctl show "$id.service" -p ExecMainStatus --value)" = 0
+          test "$(sudo systemctl show "$id.service" -p NRestarts --value)" = 0
+          echo SYNTHETIC_PREVIOUS_BOOT_ID_ACTUAL_SERVICE_AND_IDEMPOTENT_REVOKE_PASS
+          echo No actual reboot performed, no mail or live gateway.

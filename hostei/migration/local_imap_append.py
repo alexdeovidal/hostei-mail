@@ -194,7 +194,9 @@ def verify_uid(i,path,e,uidv,uid):
     # EXAMINE (read-only) and BODY.PEEK preserve original flags. The UID tuple
     # remains stable across JMAP thread merges; no reliance on compound IDs.
     require(fixture_uidreadback() and uidv.isdigit() and uid.isdigit())
-    t,_=i.select(i._quote(path),readonly=True);require(t=="OK")
+    t,answer=i.select(i._quote(path),readonly=True)
+    if t!="OK":print("SYNTHETIC_EXAMINE_FAILURE",t,answer,flush=True)
+    require(t=="OK")
     values=i.response("UIDVALIDITY")[1]
     require(len(values)==1 and values[0]==uidv.encode())
     t,rows=i.uid("FETCH",uid,"(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])")

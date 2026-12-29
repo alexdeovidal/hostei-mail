@@ -36,3 +36,26 @@ def verify(row,entry,account):
 def record(db,source,entry,row,account):
     verified=verify(row,entry,account)
     db.execute("INSERT INTO uid_receipts_v2 VALUES(?,?,?,?,?,?,?,?)",(source[0],source[1],source[2],account,verified["mailboxId"],verified["uidvalidity"],verified["uid"],verified["destinationId"]))
+
+def selftest():
+    import sqlite3
+    from indexed_jmap_runner import schema as legacy_schema
+    db=sqlite3.connect(":memory:");legacy_schema(db);schema(db)
+    db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,?)",("a","a","old","jmap-old",10,1,"0"*64,"{}","verified"))
+    try:assert_legacy_reconciled(db,"a")
+    except Exception:pass
+    else:raise RuntimeError("legacy receipt allowed")
+    ent={"ref":"1"*64,"sha256":"2"*64,"size":10,"mailboxId":"b"}
+    row={"ref":ent["ref"],"sha256":ent["sha256"],"size":10,"mailboxId":"b","receiptType":"imap-uid-v2","uidvalidity":"10","uid":"20","destinationId":key("a","b","10","20")}
+    verify(row,ent,"a")
+    for bad in ({**row,"uid":"21"},{**row,"receiptType":"jmap"},{**row,"mailboxId":"other"},{**row,"sha256":"0"*64}):
+        try:verify(bad,ent,"a")
+        except Exception:pass
+        else:raise RuntimeError("tampered v2 proof accepted")
+    record(db,("a","a","one"),ent,row,"a")
+    try:record(db,("a","a","two"),ent,row,"a")
+    except sqlite3.IntegrityError:pass
+    else:raise RuntimeError("duplicate target UID admitted")
+    print("PASS v2 legacy rejection, tampered UID/type/mailbox/hash and duplicate destination tuple")
+
+if __name__=="__main__":selftest()

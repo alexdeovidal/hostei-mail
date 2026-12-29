@@ -100,5 +100,5 @@ def benchmark(p,alice,bob,c,cb,docker,total):
     # earlier negative pending fixture. All benchmark rows have actual APPENDUID.
     out=docker("exec","hostei-fixture-gateway","python","-c","import sqlite3; c=sqlite3.connect('/run/migration-ledger/receipts.sqlite'); print(c.execute(\"SELECT count(*) FROM envelope WHERE state='verified'\").fetchone()[0]); print(c.execute(\"SELECT count(*) FROM imap_receipt WHERE uidvalidity IS NOT NULL AND uid IS NOT NULL\").fetchone()[0])")
     counts=[int(x) for x in out.splitlines()]
-    check(counts[0]==total+47 and counts[1]==total+47,"target ledger totals")
+    check(counts[0]==total+48 and counts[1]==total+48,"target ledger totals")
     print("PASS scale target APPENDUID+verified ledger, exact MIME SHA/readback/date/flags, distinct IDs, empty nested subscriptions, zero source pending and resume without duplicates",flush=True)

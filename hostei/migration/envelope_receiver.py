@@ -82,10 +82,11 @@ def receive(stream,length,client,db):
         from concurrent.futures import ThreadPoolExecutor,as_completed
         sessions=[]
         try:
-            for _ in range(min(4,len(new))):sessions.append(imap.connect(client,client.cfg))
+            for _ in range(min(imap.fixture_workers(client.cfg),len(new))):sessions.append(imap.connect(client,client.cfg))
             with ThreadPoolExecutor(max_workers=len(sessions)) as pool:
-                for start in range(0,len(new),16):
-                    group=new[start:start+16];before=imap.state(client)
+                group_size=64 if imap.fixture_workers(client.cfg)==8 else 16
+                for start in range(0,len(new),group_size):
+                    group=new[start:start+group_size];before=imap.state(client)
                     with db:
                         for j in group:db.execute("INSERT INTO imap_receipt VALUES(?,?,?,NULL,NULL)",(client.aid,rec[j]["ref"],before))
                     for offset in range(0,len(group),len(sessions)):

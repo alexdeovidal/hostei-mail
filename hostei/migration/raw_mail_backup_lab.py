@@ -110,21 +110,25 @@ def walk(fd):
         before=os.fstat(d)
         check(before.st_dev==dev,"mount")
         yield row(p,before)
-        names=sorted(os.fsencode(n) for n in os.listdir(d))
-        for n in names:
-            q=p+b"/"+n if p else n;parts(q)
-            s=os.stat(n,dir_fd=d,follow_symlinks=False)
-            check(s.st_dev==dev,"mount")
-            if stat.S_ISDIR(s.st_mode):
-                x=os.open(n,OPEN_DIR,dir_fd=d)
-                try:
-                    check(file_sig(os.fstat(x))==file_sig(s),"directory_race")
-                    for v in rec(x,q,depth+1):yield v
-                    check(file_sig(os.stat(n,dir_fd=d,follow_symlinks=False))==file_sig(s),"directory_replaced")
-                finally:os.close(x)
-            else:yield row(q,s)
+        # /proc/self/fd resolves the already-open descriptor, never a user path.
+        # scandir iterator avoids retaining an entire directory listing; SQLite sorts.
+        with os.scandir(os.fsencode("/proc/self/fd/"+str(d))) as names:
+            for entry in names:
+                n=entry.name;q=p+b"/"+n if p else n;parts(q)
+                s=os.stat(n,dir_fd=d,follow_symlinks=False)
+                check(s.st_dev==dev,"mount")
+                if stat.S_ISDIR(s.st_mode):
+                    x=os.open(n,OPEN_DIR,dir_fd=d)
+                    try:
+                        check(file_sig(os.fstat(x))==file_sig(s),"directory_race")
+                        for v in rec(x,q,depth+1):yield v
+                        check(file_sig(os.stat(n,dir_fd=d,follow_symlinks=False))==file_sig(s),"directory_replaced")
+                    finally:os.close(x)
+                else:yield row(q,s)
         check(file_sig(os.fstat(d))==file_sig(before),"directory_changed")
-    for r in rec(fd,b"",0):yield r
+    count=0
+    for r in rec(fd,b"",0):
+        count+=1;check(count<=MAX_PATHS,"count");yield r
 
 def digest_rows(rows):
     h=hashlib.sha256();count=0
@@ -199,10 +203,15 @@ def check_source_row(root,r):
 
 def exact_read(f,n):
     check(0<=n<=MAX_HEADER or n<=CHUNK,"read_bound")
-    b=f.read(n);check(len(b)==n,"truncated");return b
+    b=bytearray()
+    while len(b)<n:
+        x=f.read(n-len(b));check(bool(x),"truncated");b.extend(x)
+    return bytes(b)
 
 def exact_write(f,b):
-    check(f.write(b)==len(b),"short_write")
+    view=memoryview(b)
+    while view:
+        n=f.write(view);check(type(n) is int and 0<n<=len(view),"short_write");view=view[n:]
 
 def frame_size(r):
     return 4+len(canon(record(r)))+(r[4] if r[1]=="f" else 0)+32
@@ -339,8 +348,10 @@ def read_header(f,r,pin):
     check(d["schema"]==1 and d["algorithm"]==ALG and d["recipient_sha256"]==pin and all(d[k]==r[k] for k in ("snapshot","sequence","records","plain_bytes")),"header_identity")
     return d,f.tell()
 
-def restore_frame(root,ledger,src,b):
+def restore_frame(root,ledger,src,b,remaining):
     r=decode_record(b)
+    check(frame_size(r)<=remaining,"frame_bound")
+    check(r[8]==os.geteuid() and r[9]==os.getegid(),"owner_mapping_required")
     check(ledger.execute("SELECT 1 FROM inventory WHERE path=?",(r[0],)).fetchone() is None,"duplicate_path")
     h=hashlib.sha256()
     if not r[0]:
@@ -403,7 +414,7 @@ def restore_one(root,ledger,folder,r,cert_pin,private_key):
                         n=struct.unpack(">I",exact_read(p.stdout,4))[0]
                         if n==0:break
                         check(0<n<=MAX_HEADER and count<r["records"],"frame_count")
-                        nbytes+=restore_frame(root,ledger,p.stdout,exact_read(p.stdout,n));count+=1
+                        nbytes+=restore_frame(root,ledger,p.stdout,exact_read(p.stdout,n),r["plain_bytes"]-nbytes);count+=1
                         check(nbytes<=r["plain_bytes"],"plain_bound")
                     check(not p.stdout.read(1),"trailing_plain")
                     t.join(120)

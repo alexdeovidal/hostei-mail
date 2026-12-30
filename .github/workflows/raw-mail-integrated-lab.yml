@@ -6,6 +6,8 @@ on:
       - hostei/production/raw_shard_journal.py
       - hostei/production/raw_b2_transport.py
       - hostei/production/test_raw_mail_integration.py
+      - hostei/production/raw_proof_callback.py
+      - hostei/production/test_raw_proof_callback.py
       - hostei/migration/raw_mail_backup_lab.py
       - .github/workflows/raw-mail-integrated-lab.yml
 permissions:
@@ -22,11 +24,11 @@ jobs:
         run: |
           python3 - <<'PY'
           import ast,pathlib
-          for name in ('hostei/production/raw_shard_journal.py','hostei/production/raw_b2_transport.py','hostei/production/test_raw_mail_integration.py','hostei/migration/raw_mail_backup_lab.py'):
+          for name in ('hostei/production/raw_shard_journal.py','hostei/production/raw_b2_transport.py','hostei/production/test_raw_mail_integration.py','hostei/production/raw_proof_callback.py','hostei/production/test_raw_proof_callback.py','hostei/migration/raw_mail_backup_lab.py'):
               ast.parse(pathlib.Path(name).read_text(),feature_version=(3,6))
           PY
           cd hostei/production
-          python3 -m unittest -v test_raw_b2_transport test_raw_mail_integration
+          python3 -m unittest -v test_raw_b2_transport test_raw_mail_integration test_raw_proof_callback
   legacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -43,4 +45,4 @@ jobs:
           docker build -f "$RUNNER_TEMP/Dockerfile.raw-legacy" -t hbox-raw-legacy-fixture "$RUNNER_TEMP"
       - name: Test with network denied
         run: |
-          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$GITHUB_WORKSPACE:/work:ro" -w /work/hostei/production hbox-raw-legacy-fixture bash -c 'set -eu; python3 --version; openssl version; python3 -B -m unittest -v test_raw_b2_transport test_raw_mail_integration'
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$GITHUB_WORKSPACE:/work:ro" -w /work/hostei/production hbox-raw-legacy-fixture bash -c 'set -eu; python3 --version; openssl version; python3 -B -m unittest -v test_raw_b2_transport test_raw_mail_integration test_raw_proof_callback'

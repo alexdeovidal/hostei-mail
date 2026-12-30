@@ -202,7 +202,7 @@ def check_source_row(root,r):
         check(row(r[0],os.stat(n,dir_fd=fd,follow_symlinks=False))==r,"source_changed")
 
 def exact_read(f,n):
-    check(0<=n<=MAX_HEADER or n<=CHUNK,"read_bound")
+    check(0<=n<=CHUNK,"read_bound")
     b=bytearray()
     while len(b)<n:
         x=f.read(n-len(b));check(bool(x),"truncated");b.extend(x)
@@ -235,7 +235,7 @@ def write_frame(root,r,dst):
     h=hashlib.sha256()
     if r[1]=="f":
         with parentfd(root,r[0]) as (fd,n):
-            f=os.open(n,OPEN_FILE,dir_fd=fd)
+            f=os.open(n,OPEN_FILE|os.O_NOATIME,dir_fd=fd)
             with os.fdopen(f,"rb",buffering=0) as inp:
                 check(row(r[0],os.fstat(inp.fileno()))==r,"file_race")
                 remaining=r[4]
@@ -263,7 +263,7 @@ def keyfile(path,pin=None,private=False):
     finally:os.close(fd)
 
 def openssl_key(op,fd,data,cert):
-    cmd=["openssl","pkeyutl",op,"-inkey","/proc/self/fd/"+str(fd)]+(["-certin"] if cert else [])+OAEP
+    cmd=["/usr/bin/openssl","pkeyutl",op,"-inkey","/proc/self/fd/"+str(fd)]+(["-certin"] if cert else [])+OAEP
     try:r=subprocess.run(cmd,input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,pass_fds=(fd,))
     except Exception:raise Stop("openssl_oaep_unavailable")
     check(r.returncode==0,"openssl_oaep_unavailable")
@@ -302,7 +302,7 @@ def export_one(root,rows,plain_size,index_id,seq,limit,folder,cert,pin):
         fd=os.open(partial,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,"w+b",buffering=0) as f:
             exact_write(f,frame)
-            cmd=["openssl","cms","-encrypt","-binary","-stream","-outform","DER","-aes256","-recip","/proc/self/fd/"+str(cfd)]+CMSOAEP
+            cmd=["/usr/bin/openssl","cms","-encrypt","-binary","-stream","-outform","DER","-aes256","-recip","/proc/self/fd/"+str(cfd)]+CMSOAEP
             p=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=f,stderr=subprocess.DEVNULL,pass_fds=(cfd,),bufsize=0)
             try:
                 for r in rows:write_frame(root,r,p.stdin)
@@ -319,23 +319,64 @@ def export_one(root,rows,plain_size,index_id,seq,limit,folder,cert,pin):
     os.link(partial,final);os.unlink(partial);syncdir(folder)
     return {"schema":1,"snapshot":index_id,"sequence":seq,"records":len(rows),"plain_bytes":plain_size,"stored_bytes":size,"sha256":digest,"name":name}
 
-def export_shards(source,index,index_id,folder,cert,pin,limit=128*MIB):
-    """Each yield is a separate immutable ciphertext receipt; consume until full
-    generator exhaustion (final source re-inventory) before sealing a backup.
-    Caller's remote receipt journal owns publication, no storage calls here.
+def export_shards(source,index,index_id,folder,cert,pin,limit=128*MIB,prior_receipts=(),prove_prior=None):
+    """Each yield is NEW immutable ciphertext only. Prior receipts must be a
+    contiguous authenticated and independently read-verified remote prefix.
+    prove_prior(receipt) must return exactly True after verifying remote
+    version, exact bytes/SHA and job/cert binding; never resends or regenerates.
+    Pending/ambiguous receipts are not eligible. Caller must resolve by reader
+    before passing them; unresolved .partial/final paths stop O_EXCL.
+    Exhaust the generator and call source_closure before sealing.
     """
+    check(isinstance(prior_receipts,(list,tuple)) and len(prior_receipts)<=MAX_PATHS,"resume_receipts")
+    check(not prior_receipts or callable(prove_prior),"resume_reader_required")
+    for seq,r in enumerate(prior_receipts):valid_receipt(r,index_id,seq)
     fd=rootfd(source)
     try:
         with ro_index(index,index_id) as db:
             verify_source(fd,db)
+            total=0
             for seq,(rows,n) in enumerate(frames(db,limit)):
+                total+=1
+                if seq<len(prior_receipts):
+                    r=prior_receipts[seq]
+                    check(r["records"]==len(rows) and r["plain_bytes"]==n,"resume_plan_mismatch")
+                    check(prove_prior(dict(r)) is True,"resume_remote_proof")
+                    continue
                 yield export_one(fd,rows,n,index_id,seq,limit,folder,cert,pin)
+            check(total>=len(prior_receipts),"resume_extra_receipts")
             verify_source(fd,db)
+    finally:os.close(fd)
+
+def source_closure(source,index,index_id,receipts,limit=128*MIB):
+    """Explicit end-of-job source gate, independent of generator exhaustion.
+    Receipt list is transport's authenticated version-pinned/read-verified list.
+    This verifies exact deterministic plan, count, bytes and unchanged entire
+    source snapshot, not remote object storage or message classification.
+    """
+    check(isinstance(receipts,(tuple,list)) and 0<len(receipts)<=MAX_PATHS,"closure_receipts")
+    for seq,r in enumerate(receipts):valid_receipt(r,index_id,seq)
+    fd=rootfd(source)
+    try:
+        with ro_index(index,index_id) as db:
+            verify_source(fd,db)
+            records=files=logical_bytes=plain=stored=shards=0;h=hashlib.sha256()
+            for seq,(rows,n) in enumerate(frames(db,limit)):
+                check(seq<len(receipts),"closure_missing")
+                r=receipts[seq]
+                check(r["records"]==len(rows) and r["plain_bytes"]==n,"closure_plan_mismatch")
+                records+=len(rows);plain+=n;stored+=r["stored_bytes"];shards+=1
+                files+=sum(x[1]=="f" for x in rows);logical_bytes+=sum(x[4] for x in rows if x[1]=="f")
+                h.update(canon(r)+b"\n")
+            check(shards==len(receipts),"closure_extra")
+            expected=db.execute("SELECT count(*),sum(CASE WHEN kind='f' THEN 1 ELSE 0 END),coalesce(sum(CASE WHEN kind='f' THEN size ELSE 0 END),0) FROM inventory").fetchone()
+            check(expected==(records,files,logical_bytes),"closure_index_totals")
+            return {"schema":1,"snapshot":index_id,"records":records,"files":files,"logical_file_bytes":logical_bytes,"plain_bytes":plain,"stored_bytes":stored,"shards":shards,"receipts_sha256":h.hexdigest(),"source_unchanged":True}
     finally:os.close(fd)
 
 def valid_receipt(r,index_id,seq):
     check(type(r) is dict and set(r)=={"schema","snapshot","sequence","records","plain_bytes","stored_bytes","sha256","name"},"receipt_fields")
-    check(r["schema"]==1 and r["snapshot"]==index_id and r["sequence"]==seq and r["name"]=="shard-%08d.hraw"%seq and hex64(r["sha256"]),"receipt_identity")
+    check(type(r["schema"]) is int and r["schema"]==1 and r["snapshot"]==index_id and type(r["sequence"]) is int and r["sequence"]==seq and r["name"]=="shard-%08d.hraw"%seq and hex64(r["sha256"]),"receipt_identity")
     check(type(r["records"]) is int and 1<=r["records"]<=MAX_RECORDS and type(r["plain_bytes"]) is int and 4<r["plain_bytes"]<=MAX_SHARD and type(r["stored_bytes"]) is int and 32<r["stored_bytes"]<=MAX_SHARD,"receipt_bounds")
 
 def read_header(f,r,pin):

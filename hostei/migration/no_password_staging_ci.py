@@ -118,6 +118,62 @@ def no_primary(account_obj):
     check(not any(x.get("@type")=="Password" for x in values),"primary password exists")
     return len(cred)
 
+
+def local_delivery_probe(cert,alice,bob,token,admin):
+    # Workflow independently verifies container network is internal (no egress).
+    # Strict synthetic recipient set, local sender/account. No forwarding/external addresses.
+    check(os.getenv("FIXTURE_INTERNAL_DELIVERY")=="true","local delivery fixture flag required")
+    check(not alice.call("Email/query",{})["ids"] and not bob.call("Email/query",{})["ids"] and not token.call("Email/query",{})["ids"],"fixture inbox not initially empty")
+    def submit(recipient,label):
+        check(recipient in ("bob@example.org",USER),"nonfixture recipient denied")
+        c=smtplib.SMTP("127.0.0.1",22025,timeout=20)
+        try:
+            c._host=HOST;check(c.ehlo()[0]==250,"SMTP EHLO")
+            check(c.starttls(context=ssl.create_default_context(cafile=str(cert)))[0]==220,"SMTP TLS")
+            check(c.ehlo()[0]==250 and c.login("alice@example.org","test-pass-123")[0]==235,"SMTP control auth")
+            check(c.mail("alice@example.org")[0]==250,"SMTP sender")
+            code,_=c.rcpt(recipient)
+            if 500<=code<600:return code
+            check(code==250,"SMTP recipient inconclusive")
+            data=("From: alice@example.org\r\nTo: "+recipient+"\r\nSubject: "+label+"\r\nMessage-ID: <"+label+"@example.org>\r\n\r\nSynthetic delivery probe only.\r\n").encode("ascii")
+            code,_=c.data(data)
+            return code
+        finally:c.close()
+    from email.parser import BytesParser
+    from email.policy import default
+    from jmap_stream_ci import guard_path
+    def status_dsn():
+        for mid in alice.call("Email/query",{})["ids"]:
+            e=alice.get(mid)
+            path=alice.session["downloadUrl"].replace("{accountId}",alice.aid).replace("{blobId}",e["blobId"]).replace("{name}","fixture.eml").replace("{type}","message%2Frfc822")
+            b=alice.request("GET",guard_path(path))
+            check(len(b)<=256*1024,"DSN fixture length")
+            message=BytesParser(policy=default).parsebytes(b)
+            for p in message.walk():
+                if p.get_content_type()=="message/delivery-status":
+                    blocks=p.get_payload()
+                    if isinstance(blocks,list):
+                        for block in blocks:
+                            recipient=str(block.get("Final-Recipient","")).lower()
+                            if recipient.split(";")[-1].strip()==USER and str(block.get("Action","")).lower()=="failed" and str(block.get("Status","")).startswith("5."):
+                                return True
+        return False
+    check(submit("bob@example.org","staging-positive-control")==250,"normal local delivery not accepted")
+    code=submit(USER,"staging-negative-control")
+    check(code==250 or 500<=code<600,"disabled receive SMTP outcome inconclusive")
+    for _ in range(60):
+        check(not token.call("Email/query",{})["ids"],"disabled receive delivered a message")
+        ids=bob.call("Email/query",{})["ids"]
+        q=method(admin,"x:QueuedMessage/query",{})
+        check(q[0]=="x:QueuedMessage/query","queue proof unavailable")
+        if len(ids)==1 and not q[1].get("ids") and (500<=code<600 or status_dsn()):
+            meta=bob.call("Email/get",{"ids":ids,"properties":["subject"]})["list"]
+            check(len(meta)==1 and meta[0]["subject"]=="staging-positive-control","wrong positive control")
+            print("PASS exact local SMTP delivery control=1, disabled mailbox=0, queue empty; rejection="+str(code)+" permanent DSN="+str(code==250),flush=True)
+            return
+        time.sleep(1)
+    raise RuntimeError("local delivery/queue/DSN proof not complete")
+
 def main():
     check(os.getenv("GITHUB_ACTIONS")=="true","fixture only")
     cert=pathlib.Path(os.environ["FIXTURE_CERT"])
@@ -141,6 +197,7 @@ def main():
     token=session(raw("Bearer "+secret))
     check(token.aid==aid and set(token.session["accounts"])=={aid},"key account boundary")
     check(no_primary(account(admin,aid))==1,"unexpected credential count")
+    if os.getenv("FIXTURE_INTERNAL_DELIVERY")=="true":local_delivery_probe(cert,alice,bob,token,admin)
     ordinary_denied(cert,("{CRYPT}","test-pass-123"))
     smtp_try(cert,token=secret)
     i=imap_try(cert,token=secret,want=True)

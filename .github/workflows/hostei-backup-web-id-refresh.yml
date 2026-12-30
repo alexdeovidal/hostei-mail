@@ -1,0 +1,29 @@
+name: Hmail backup approved image pin - offline gate
+on:
+  push:
+    branches: [hostei-backup-web-id-refresh]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prove single production code constant changed
+        run: |
+          python3 - <<'PY'
+          import pathlib,subprocess,hashlib
+          p="hostei/production/online_backup.py"
+          old=subprocess.check_output(["git","show","ebbfb16bb3e675954f7b27fc616dfc4a71e9b0ae:"+p])
+          new=pathlib.Path(p).read_bytes()
+          old_id=b"sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
+          new_id=b"sha256:eb2aea6e671888691f9f9f342cd1b82f66ccb67e75c6730c55c2bbb0e34be860"
+          assert old.count(old_id)==1 and new==old.replace(old_id,new_id)
+          print("PIN-ONLY PASS SHA256",hashlib.sha256(new).hexdigest())
+          PY
+      - name: Test real CLI dry-run with generated synthetic credentials in isolated network namespace
+        run: sudo -n unshare --net python3 -B hostei/production/test_online_backup_web_pin.py

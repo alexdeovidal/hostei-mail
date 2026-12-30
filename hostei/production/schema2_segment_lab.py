@@ -105,7 +105,7 @@ class FrozenLedger:
                 item=spec.document(); identity=(item["kind"],item["key"])
                 need(prior is None or prior<identity,"frozen_order_or_duplicate")
                 prior=identity;n+=1;need(n<=MAX_RECORDS,"record_limit")
-                raw=canon(item);h.update(raw+b"\\n")
+                raw=canon(item);h.update(raw+b"\n")
                 self.db.execute("INSERT INTO items(seq,body) VALUES(?,?)",(n,raw))
             need(h.hexdigest()==binding["snapshot_sha256"] and n>0,"frozen_snapshot_mismatch")
             self.db.commit()
@@ -115,7 +115,7 @@ class FrozenLedger:
     def validate(self):
         h=hashlib.sha256();prior=None;n=0
         for seq,raw,record,wa,ra in self.db.execute("SELECT * FROM items ORDER BY seq"):
-            item=strict_json(raw);h.update(raw+b"\\n");n+=1
+            item=strict_json(raw);h.update(raw+b"\n");n+=1
             ident=(item["kind"],item["key"])
             need(seq==n and (prior is None or prior<ident),"frozen_plan_order")
             prior=ident

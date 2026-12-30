@@ -142,3 +142,9 @@ jobs:
               assert not list(pathlib.Path(temp).glob("*-journal"))
           print("EXACT_PACKAGE_IMPORT_AND_READONLY_PASS")
           PY
+      - name: Exact previously qualified gateway runtime availability
+        run: |
+          set -euo pipefail
+          docker pull python@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          test "$(docker image inspect python@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 --format '{{.Id}}')" = sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only -v "$PWD/legacy-fixture:/pkg:ro" -w /pkg python@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 python -B -c 'import sys,scoped_https_gateway,envelope_receiver,autonomous_storage_guard,storage_policy,local_imap_append; print("GATEWAY_PINNED_IMPORT_PASS",sys.version)'

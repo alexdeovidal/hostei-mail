@@ -1,7 +1,7 @@
-name: Autonomous candidate package (synthetic only)
+name: Autonomous candidate import diagnostic (synthetic only)
 on:
   push:
-    branches: [hostei-imap-v4-operator-runbook]
+    branches: [compat-v4-source-legacy-lab]
     paths: ['.github/workflows/autonomous-candidate-package.yml']
 permissions:
   contents: read
@@ -109,6 +109,11 @@ jobs:
           find package -type d -name __pycache__ -exec rm -r {} +
           printf '%s\n' 'source=07e359659e305a8b56e0c71d0640c91dc0e6dd4f' 'guard=7986418ba572c245efbd5ecc2d30602c8c844c05' 'synthetic only; separate action-time approval required; no deployment authorization' > package/PROVENANCE
           (cd package && sha256sum *.py PROVENANCE > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Python 3.6 exact generic package import diagnostic
+        run: |
+          set -euo pipefail
+          docker pull python@sha256:e10aa83604948c6d8d9f72a9a20193d84bb2dbe550b725eb5208387117fde065
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -v "$PWD/package:/pkg:ro" -w /pkg python@sha256:e10aa83604948c6d8d9f72a9a20193d84bb2dbe550b725eb5208387117fde065 python -B -c 'import sys,sqlite3,glob,subprocess,os,importlib.util; print("RUNTIME",sys.version,sqlite3.sqlite_version); assert sys.version_info[:2]==(3,6); print("DATACLASSES_PRESENT",bool(importlib.util.find_spec("dataclasses"))); bad=[]; modules=[os.path.basename(x)[:-3] for x in sorted(glob.glob("*.py"))]; exec("for mod in modules:\\n p=subprocess.run([sys.executable,\"-B\",\"-c\",\"import \"+mod],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)\\n print(\"IMPORT\",mod,\"PASS\" if p.returncode==0 else p.stderr.decode().strip().splitlines()[-1]); bad.extend([mod] if p.returncode else [])"); print("FAILED_MODULES",len(bad)); sys.exit(bool(bad))'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: autonomous-candidate-pinned

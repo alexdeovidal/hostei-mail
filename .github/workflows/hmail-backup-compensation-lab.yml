@@ -17,3 +17,5 @@ jobs:
       - name: Existing exact negative gates for restart, tampering, ambiguous COMPLETE
         working-directory: hostei/production
         run: python3 -B -m unittest -v test_schema2_resume_journal.ResumeFixture.test_marker_ambiguous_put_blocks_restart_and_rollback test_schema2_resume_journal.ResumeFixture.test_tampered_journal_binding_and_privacy test_backup_schema2_prototype.TestSchema2.test_verified_restore_and_signed_catalog_delta test_backup_schema2_prototype.TestSchema2.test_corruption_missing_and_restore_rollback test_backup_schema2_prototype.TestSchema2.test_short_new_lock_never_completes
+      - name: Segmented realistic-size generated ciphertext, virtual pacing and exact immutable closure
+        run: python3 -B hostei/production/test_schema2_segment_lab.py

@@ -15,7 +15,11 @@ MAX_SEEN=200000
 DAY=86400*1000000000
 
 def component(x):
-    need(isinstance(x,str) and 0<len(x.encode("utf8","strict"))<=255 and x not in (".","..") and "/" not in x and "\x00" not in x,"component")
+    need(isinstance(x,str),"component")
+    try:raw=x.encode("utf8","strict")
+    except UnicodeEncodeError:raise Hold("non_utf8_component")
+    need(os.fsencode(x)==raw,"filesystem_encoding_roundtrip")
+    need(0<len(raw)<=255 and x not in (".","..") and "/" not in x and "\x00" not in x,"component")
     return x
 def open_dir(parent,name):
     return os.open(component(name),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=parent)
@@ -75,7 +79,8 @@ def inventory(root,whitelist,cutoff_ns,baseline,health,deadline):
                         names=("folder_stat","cur","new","tmp","uidlist","keywords","subscriptions")
                         changed=known!=pin if known is not None else True
                         recent=any(pin[k] is not None and max(pin[k][3],pin[k][4])>=cutoff_ns for k in names)
-                        out.append({"folder":rel,"pin":pin,"known":known is not None,"changed":changed or recent,"recent_metadata":recent})
+                        out.append({"folder":rel,"pin":pin,"known":known is not None,"changed":changed or recent,"recent_metadata":recent,
+                                    "noncanonical_folder_validation_only":n is not None and any(ord(ch)>127 for ch in n)})
                     finally:os.close(f)
                 need(statpin(os.fstat(a))==before,"account_dir_drift")
             finally:os.close(a)

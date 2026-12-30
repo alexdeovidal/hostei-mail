@@ -37,19 +37,24 @@ def parse(raw,selected):
     n=[x[1:] for x in fields[1:] if x.startswith(b"N")]
     require(len(v)==len(n)==1,"uidlist_header")
     vv,nn=number(v[0]),number(n[0])
-    seen_uid=set();found={}
+    previous=0;found={}
     for line in body.splitlines():
         a,sep,name=line.partition(b" :")
         require(sep and name and b"\x00" not in line,"uidlist_row")
         uid=number(a.split(b" ",1)[0])
-        require(uid<nn and uid not in seen_uid,"uidlist_uid_collision")
-        seen_uid.add(uid)
+        # Dovecot v3 appends lines without rewriting N. The official reader
+        # rejects unordered/UINT32_MAX UID and raises next_uid to last+1.
+        # N alone is not a validity ceiling (that check is v1-only).
+        require(previous<uid<U32,"uidlist_uid_order_or_overflow")
+        previous=uid
         k=base(name)
         if k in wanted:
             require(k not in found,"uidlist_filename_collision")
             found[k]=uid
     require(set(found)==set(wanted),"uid_unassigned_or_stale")
-    return vv,nn,{wanted[k]:u for k,u in found.items()}
+    # Lower bound from this stable control file, not a live IMAP STATUS
+    # assertion: an independent Dovecot index may have higher next_uid.
+    return vv,max(nn,previous+1),{wanted[k]:u for k,u in found.items()}
 
 def uid_entries(root,folder,candidates):
     """Candidates must be exact authenticated prior metadata rows, one folder.

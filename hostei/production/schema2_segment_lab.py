@@ -67,6 +67,9 @@ class IntentStore:
             r=Ref.parse(matches[0].document(),key.rsplit("/",1)[0]+"/",mode,horizon,MAX_PART)
             need(r.key==key and r.sha256==sha and r.size==len(data),"ambiguous_receipt_mismatch")
             get_checked(self,r,mode,horizon,MAX_PART) # separate proof and bytes
+            self.w.tick()
+            after=self.reader.discover(key)
+            need(len(after)==1 and after[0].document()==r.document(),"exact_version_changed_during_reconciliation")
             return r
         self.w.tick(len(data),"put")
         return self.store.put_lock(key,data,sha,mode,horizon)

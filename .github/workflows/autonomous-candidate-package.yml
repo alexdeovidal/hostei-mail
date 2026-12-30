@@ -112,8 +112,11 @@ jobs:
       - name: Python 3.8 exact generic package import diagnostic
         run: |
           set -euo pipefail
-          docker pull python:3.8.18-slim-bullseye
-          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges -v "$PWD/package:/pkg:ro" -w /pkg python:3.8.18-slim-bullseye python -B - <<'PY'
+          cp -a package legacy-fixture
+          chmod 755 legacy-fixture
+          chmod 644 legacy-fixture/*
+          docker pull python@sha256:18b8bae1ea34d6c9cef6f29833c9d0913cea3d5c6d98a1bd2db2037348473450
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges -v "$PWD/legacy-fixture:/pkg:ro" -w /pkg python@sha256:18b8bae1ea34d6c9cef6f29833c9d0913cea3d5c6d98a1bd2db2037348473450 python -B - <<'PY'
           import sys,sqlite3,glob,subprocess,os,pathlib,tempfile,hashlib,dataclasses
           print("RUNTIME",sys.version,sqlite3.sqlite_version)
           assert sys.version_info[:3]==(3,8,18)
@@ -123,7 +126,7 @@ jobs:
               p=subprocess.run([sys.executable,"-B","-c","import "+mod],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
               print("IMPORT",mod,"PASS" if p.returncode==0 else p.stderr.decode().strip().splitlines()[-1])
               if p.returncode:bad.append(mod)
-          assert not bad,bad
+          assert len(glob.glob("*.py"))==28 and not bad,bad
           from window_job import protected_db
           with tempfile.TemporaryDirectory() as temp:
               p=pathlib.Path(temp)/"journal.sqlite"
@@ -139,9 +142,3 @@ jobs:
               assert not list(pathlib.Path(temp).glob("*-journal"))
           print("EXACT_PACKAGE_IMPORT_AND_READONLY_PASS")
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: autonomous-candidate-pinned
-          path: package/
-          if-no-files-found: error
-          retention-days: 3

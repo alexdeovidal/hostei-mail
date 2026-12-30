@@ -83,13 +83,13 @@ def exact_json(path):
 class Plan:
     keys={"schema","snapshot","expected_records","expected_files","expected_file_bytes","scope_prefix",
           "deadline","retention_ms","first_cap","total_cap","prior_protected_bytes",
-          "prior_egress_bytes","reserve_micro","signing_public_sha256"}
+          "prior_egress_bytes","reserve_micro","signing_public_sha256","baseline"}
     def __init__(self, value, input_id, scope):
         require(isinstance(value,dict) and set(value)==self.keys and value["schema"]==1 and
                 digest(value)==input_id, "plan_pin")
         require(HEX.fullmatch(value["snapshot"]) and HEX.fullmatch(value["signing_public_sha256"]),
                 "plan_identity")
-        for k in self.keys-{"schema","snapshot","scope_prefix","signing_public_sha256"}:
+        for k in self.keys-{"schema","snapshot","scope_prefix","signing_public_sha256","baseline"}:
             require(type(value[k]) is int and value[k]>=0,"plan_numeric")
         require(value["scope_prefix"]==scope.prefix and value["deadline"]==scope.expires and
                 value["retention_ms"]==scope.retention_ms and time.time()<value["deadline"],
@@ -100,15 +100,22 @@ class Plan:
                 value["first_cap"]<=value["total_cap"]<=CAP_TOTAL and
                 value["prior_protected_bytes"]<=value["total_cap"] and
                 0<=value["reserve_micro"]<=CAP_COST_MICRO, "plan_caps")
+        require(isinstance(value["baseline"],list) and len(value["baseline"])<=1,"baseline_count")
+        for b in value["baseline"]:
+            require(set(b)=={"receipt","version_id","retention_ms"},"baseline")
+            scope.receipt(b["receipt"])
+            require(isinstance(b["version_id"],str) and re.fullmatch(r"[A-Za-z0-9_-]{1,300}",b["version_id"]) and
+                    type(b["retention_ms"]) is int and b["retention_ms"]>=scope.retention_ms,"baseline_proof")
         self.p=value; self.id=input_id; self.scope=scope
+        self.baseline_bytes=sum(b["receipt"]["bytes"] for b in value["baseline"])
         self.budget(0)
     def budget(self, proposed):
         v=self.p
-        require(type(proposed) is int and 0<=proposed<=v["first_cap"],"generation_cap")
-        total=v["prior_protected_bytes"]+proposed
+        require(type(proposed) is int and 0<=proposed+self.baseline_bytes<=v["first_cap"],"generation_cap")
+        total=v["prior_protected_bytes"]+proposed+self.baseline_bytes
         require(total<=v["total_cap"],"protected_total_cap")
         # Reserve one independent full GET per immutable intent, including pending.
-        egress=v["prior_egress_bytes"]+proposed
+        egress=v["prior_egress_bytes"]+proposed+self.baseline_bytes
         cost=estimate_micro(total,egress,v["reserve_micro"])
         require(cost<=CAP_COST_MICRO,"budget_cap")
         return cost
@@ -230,6 +237,7 @@ class Journal:
         self.pfile=os.path.join(path,"plan.json")
         if create:write_once(self.pfile,canonical(plan.p))
         require(exact_json(self.pfile)==plan.p,"plan_drift")
+        self._rows=None;self._bound=False
         self.records()
     def close(self):
         os.close(self.lockfd)
@@ -237,6 +245,7 @@ class Journal:
         require(type(seq) is int and 0<=seq<100000 and kind in ("intent","proof","ack"),"sequence")
         return os.path.join(self.path,"%08d.%s"%(seq,kind))
     def records(self):
+        if self._rows is not None:return self._rows
         items={}
         for name in os.listdir(self.path):
             if name in ("plan.json","closure-ready.json","lock"):
@@ -245,7 +254,7 @@ class Journal:
             require(m is not None,"unknown_journal_entry")
             seq=int(m.group(1));items.setdefault(seq,{})[m.group(2)]=exact_json(os.path.join(self.path,name))
         require(sorted(items)==list(range(len(items))),"sequence_gap")
-        n=0;seen=set()
+        n=0;seen={b["receipt"]["key"] for b in self.plan.p["baseline"]}
         for seq in sorted(items):
             rec=items[seq]
             require("intent" in rec,"orphan_receipt")
@@ -271,7 +280,25 @@ class Journal:
             else:
                 require(seq==len(items)-1,"previous_pending")
         self.plan.budget(n)
-        return items
+        self._rows=items
+        return self._rows
+    def bind_writer(self,writer):
+        require(writer.role=="writer","writer_only")
+        rows=self.records()
+        expected={b["receipt"]["key"]:(b["receipt"],b["version_id"],True) for b in self.plan.p["baseline"]}
+        for rec in rows.values():
+            intent=rec["intent"];proof=rec.get("proof",{}).get("statement")
+            version=proof["version_id"] if proof else rec.get("ack",{}).get("version_id")
+            expected[intent["transport"]["key"]]=(intent["transport"],version,bool(proof or version))
+        seen=set()
+        for row in writer.versions(self.plan.scope.prefix):
+            key=row.get("fileName")
+            require(key in expected and key not in seen,"remote_unknown_or_duplicate")
+            r,v,_=expected[key];got=writer._match(row,r)
+            require(v is None or got==v,"remote_version_drift");seen.add(key)
+        require(all(not needed or key in seen for key,(_,_,needed) in expected.items()),"remote_missing")
+        # Pending receipt remains validation-only. Bind does not permit a retry.
+        self._bound=True
     def prior_receipts(self):
         rows=self.records()
         require(all("proof" in x and x["intent"]["kind"]=="shard" for x in rows.values()),"pending_or_closed")
@@ -280,7 +307,7 @@ class Journal:
         rows=self.records();seq=len(rows)
         require(all("proof" in x and x["intent"]["kind"]=="shard" for x in rows.values()),"pending_or_closed")
         self.plan.scope.receipt(transport)
-        require(transport["key"] not in {x["intent"]["transport"]["key"] for x in rows.values()},"duplicate_object")
+        require(transport["key"] not in {x["intent"]["transport"]["key"] for x in rows.values()} and transport["key"] not in {x["receipt"]["key"] for x in self.plan.p["baseline"]},"duplicate_object")
         if kind=="shard":
             require(not os.path.exists(os.path.join(self.path,"closure-ready.json")),"closure_already_prepared")
             packer_receipt(self.plan,packer)
@@ -294,12 +321,14 @@ class Journal:
         intent={"schema":1,"plan":self.plan.id,"sequence":seq,"kind":kind,
                 "packer":packer,"transport":transport}
         write_once(self._name(seq,"intent"),canonical(intent))
+        self._rows[seq]={"intent":intent}
         return intent
     def send_new(self,packer,transport,writer,fp,kind="shard"):
-        require(writer.role=="writer","writer_only")
+        require(writer.role=="writer" and self._bound,"writer_not_bound")
         intent=self.reserve(packer,transport,kind)
         version=writer.upload_once(transport,fp)
         write_once(self._name(intent["sequence"],"ack"),canonical({"version_id":version}))
+        self._rows[intent["sequence"]]["ack"]={"version_id":version}
         return intent
     def adopt(self,envelope):
         rows=self.records()
@@ -310,7 +339,7 @@ class Journal:
         v=check_statement(self.plan,i,verify_signature(self.plan,envelope,self.pubkey))
         if "ack" in rows[seq]:require(rows[seq]["ack"]["version_id"]==v["version_id"],"ack_conflict")
         write_once(self._name(seq,"proof"),canonical(envelope))
-        self.records()
+        self._rows[seq]["proof"]=envelope
         return v
     def closure_ready(self,coverage):
         rows=self.records()
@@ -319,7 +348,7 @@ class Journal:
         # Must be called only after packer SOURCE-CLOSURE function has re-inventoried
         # exact unchanged source and compared deterministic planned receipts.
         verify_coverage(self.plan,coverage,[rows[i]["intent"]["packer"] for i in sorted(rows)])
-        manifest={"schema":1,"plan":self.plan.id,"coverage":coverage,
+        manifest={"schema":1,"plan":self.plan.id,"coverage":coverage,"baseline":self.plan.p["baseline"],
                   "shards":[{"intent":rows[i]["intent"],"proof":rows[i]["proof"]} for i in sorted(rows)]}
         # Store only digest/size of plaintext manifest. Caller encrypts manifest
         # in memory with separately pinned metadata custody cert before PUT.
@@ -348,11 +377,11 @@ def independent_closure(plan, intents_and_proofs, reader, pubkey, decrypted_mani
     # Independent custodian must obtain decrypted_manifest only after authenticating
     # exact closure ciphertext and verifying its version-specific receipt.
     require(decrypted_manifest["schema"]==1 and decrypted_manifest["plan"]==plan.id and
-            decrypted_manifest["shards"]==intents_and_proofs[:-1],"manifest_binding")
+            decrypted_manifest["shards"]==intents_and_proofs[:-1] and decrypted_manifest["baseline"]==plan.p["baseline"],"manifest_binding")
     coverage=decrypted_manifest["coverage"]
     verify_coverage(plan,coverage,[x["intent"]["packer"] for x in intents_and_proofs[:-1]])
     require(digest(decrypted_manifest)==intents_and_proofs[-1]["intent"]["packer"]["manifest_sha256"],"closure_manifest_digest")
-    expected={}
+    expected={b["receipt"]["key"]:({"transport":b["receipt"]},{"version_id":b["version_id"]}) for b in plan.p["baseline"]}
     for entry in intents_and_proofs:
         i=entry["intent"]
         p=check_statement(plan,i,verify_signature(plan,entry["proof"],pubkey))

@@ -51,6 +51,18 @@ class Fresh(unittest.TestCase):
         self.assertEqual(out[0]["stats"],64);self.assertLessEqual(out[0]["names"],8192)
         self.assertFalse(out[0]["global_complete"]);self.assertEqual(len(out[0]["selected"]),64)
     finally:c.close()
+ def test_legacy_filesystem_encoding_fail_closed(self):
+    raw=os.fsencode(self.account)+b"/.\xc3\xa7"
+    os.mkdir(raw,0o700)
+    for sub in (b"cur",b"new",b"tmp"):os.mkdir(raw+b"/"+sub,0o700)
+    if os.fsdecode(b"\xc3\xa7")=="\u00e7":
+        out=self.inv()
+        self.assertEqual(sum(x["noncanonical_folder_validation_only"] for x in out["folders"]),1)
+    else:
+        with self.assertRaisesRegex(Hold,"non_utf8_component"):self.inv()
+    bad=os.fsencode(self.account)+b"/.\xff";os.mkdir(bad,0o700)
+    with self.assertRaisesRegex(Hold,"non_utf8_component"):self.inv()
+    self.assertTrue(os.path.isdir(bad));self.assertTrue(os.path.isdir(raw))
  def test_guard_and_folder_drift(self):
     r=self.inv();pin=next(x["pin"] for x in r["folders"] if x["folder"]=="one");c=db_open(self.db)
     try:

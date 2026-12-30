@@ -14,7 +14,8 @@ NEW = "sha256:eb2aea6e671888691f9f9f342cd1b82f66ccb67e75c6730c55c2bbb0e34be860"
 MOTOR = "sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae"
 script = Path(__file__).with_name("online_backup.py").resolve()
 assert os.geteuid() == 0
-assert Path("/proc/net/route").read_text().count("\n") == 1, "requires no network routes"
+assert len(Path("/proc/net/route").read_text().splitlines()) <= 1, "requires no network routes"
+assert {line.split(":",1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]} <= {"lo"}, "requires loopback-only network namespace"
 
 def write(p, data, mode=0o600):
     p.write_bytes(data)

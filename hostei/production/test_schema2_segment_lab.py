@@ -89,11 +89,15 @@ class SegmentedFixture(f.TestSchema2):
         receipt=p.finalize(w,self.scratch("global"));self.assertLessEqual(w.elapsed,CAP);windows.append(("manifest",w.elapsed,w.bytes,count));budget=l.budget();l.close()
         self.assertEqual(len(self.store.root_keys()),1)
         self.assertLessEqual(self.store.max_write,MAX_PART)
+        self.assertLessEqual(budget['network'],self.binding['max_network_bytes'])
+        self.assertLessEqual(budget['put'],self.binding['max_put_bytes'])
+        self.assertLessEqual(budget['requests'],self.binding['max_requests'])
         sink=f.StagingSink()
         result=verify_checkpoint(installation=f.INSTALL,receipt=receipt,store=self.store,opener=self.opener,
                                  index_path=self.scratch("full"),sink=sink)
         self.assertEqual(result["records"],count)
         self.assertTrue(sink.committed);self.assertEqual(sink.finished,s.expected())
+        self.assertLessEqual(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,256*1024)
         # No claim of native Stalwart restore, or real B2 latency.
         print("SEGMENT synthetic blobs",n,"items",count,"copy windows",sum(x[0]=="copy" for x in windows),
               "reader windows",sum(x[0]=="read" for x in windows),"max simulated sec",round(max(x[1] for x in windows),3),
@@ -109,6 +113,28 @@ class SegmentedFixture(f.TestSchema2):
         l.close();self.store.put_lock=orig
         l,p=self.open_protocol(s)
         with self.assertRaisesRegex(GateError,"ambiguous_or_missing_exact_version"):p.copy_window(Window(lambda:True))
+        self.assertEqual(self.store.actual_data_puts,0);self.assertFalse(self.store.root_keys());l.close()
+    def test_second_listing_ambiguity_hold(self):
+        s=self.frozen(2);l,p=self.setup_protocol(s)
+        original=self.store.put_lock
+        def lost(k,*args):
+            r=original(k,*args)
+            raise GateError('synthetic_lost_ack')
+        self.store.put_lock=lost
+        with self.assertRaisesRegex(GateError,'synthetic_lost_ack'):p.copy_window(Window(lambda:True))
+        l.close();self.store.put_lock=original
+        discover=self.reader.discover;calls=[0]
+        def drift(k):
+            hits=discover(k);calls[0]+=1
+            return hits if calls[0]==1 else hits+hits
+        self.reader.discover=drift
+        l,p=self.open_protocol(s)
+        with self.assertRaisesRegex(GateError,'exact_version_changed_during_reconciliation'):p.copy_window(Window(lambda:True))
+        self.assertEqual(self.store.actual_data_puts,1);self.assertFalse(self.store.root_keys());l.close()
+    def test_snapshot_drift_hold(self):
+        s=self.frozen(2);l,p=self.setup_protocol(s)
+        s.fail_at=s.guard_calls+1
+        with self.assertRaisesRegex(GateError,'snapshot_changed'):p.copy_window(Window(lambda:True))
         self.assertEqual(self.store.actual_data_puts,0);self.assertFalse(self.store.root_keys());l.close()
     def test_corrupt_reader_or_expired_lock_hold(self):
         s=self.frozen(2);l,p=self.setup_protocol(s);p.copy_window(Window(lambda:True));l.close()
@@ -145,7 +171,10 @@ class SegmentedFixture(f.TestSchema2):
         self.assertEqual(len(self.store.root_keys()),1);l.close()
 
 if __name__=="__main__":
+    # Synthetic CI process address space cap, inherited by CMS subprocesses;
+    # peak RSS gate above is process RSS, not a real group-wide cgroup proof.
+    resource.setrlimit(resource.RLIMIT_AS,(512*1024**2,512*1024**2))
     names=("test_large_5500_and_10000","test_large_10000_with_104mb","test_missing_ambiguous_intent_never_reput",
-           "test_corrupt_reader_or_expired_lock_hold","test_budget_and_wrong_pin_and_concurrency","test_ambiguous_complete_not_repeated")
+           "test_second_listing_ambiguity_hold","test_snapshot_drift_hold","test_corrupt_reader_or_expired_lock_hold","test_budget_and_wrong_pin_and_concurrency","test_ambiguous_complete_not_repeated")
     r=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(SegmentedFixture(n) for n in names))
     raise SystemExit(0 if r.wasSuccessful() else 1)

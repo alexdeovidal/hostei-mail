@@ -1,0 +1,19 @@
+name: Hmail schema2 compensatory checkpoint lab
+on:
+  push:
+    branches: [hmail-backup-compensation-lab]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fictitious capacity and CMS resume 5500 objects
+        run: python3 -B hostei/production/test_schema2_compensation_plan.py
+      - name: Existing exact negative gates for restart, tampering, ambiguous COMPLETE
+        working-directory: hostei/production
+        run: python3 -B -m unittest -v test_schema2_resume_journal.ResumeFixture.test_marker_ambiguous_put_blocks_restart_and_rollback test_schema2_resume_journal.ResumeFixture.test_tampered_journal_binding_and_privacy test_backup_schema2_prototype.TestSchema2.test_verified_restore_and_signed_catalog_delta test_backup_schema2_prototype.TestSchema2.test_corruption_missing_and_restore_rollback test_backup_schema2_prototype.TestSchema2.test_short_new_lock_never_completes

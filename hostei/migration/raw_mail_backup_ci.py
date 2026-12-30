@@ -59,12 +59,25 @@ def bad_receipt(folder,r,offset):
     with open(p,"rb") as f:modified["sha256"]=m.sha_file(f,r["stored_bytes"])
     return modified
 
+def crypto_probe(cert,pin,key):
+    with m.keyfile(cert,pin) as cfd:
+        wrapped=m.wrap(cfd,b"K"*32)
+        # Explicit OAEP SHA256/MGF1 must roundtrip; no fallback.
+        enc=subprocess.run(["openssl","cms","-encrypt","-binary","-stream","-outform","DER","-aes256","-recip","/proc/self/fd/"+str(cfd)]+m.CMSOAEP,input=b"synthetic-algorithm-probe",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,pass_fds=(cfd,),check=True)
+    with m.keyfile(key,private=True) as pfd:
+        assert m.unwrap(pfd,wrapped)==b"K"*32
+        dec=subprocess.run(["openssl","cms","-decrypt","-binary","-inform","DER","-inkey","/proc/self/fd/"+str(pfd)],input=enc.stdout,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,pass_fds=(pfd,),check=True)
+        assert dec.stdout==b"synthetic-algorithm-probe"
+    desc=subprocess.run(["openssl","cms","-cmsout","-print","-inform","DER"],input=enc.stdout,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True).stdout.lower()
+    assert b"rsaesoaep" in desc and b"aes-256-cbc" in desc and b"mgf1" in desc and desc.count(b"sha256")>=2,"CMS algorithm not explicit"
+    print("PASS exact CMS RSA-OAEP SHA256/MGF1-SHA256 AES256-CBC and independent HMAC key wrap",flush=True)
+
 def main():
     assert os.getenv("GITHUB_ACTIONS")=="true","CI fixture only"
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="hostei-synthetic-raw-") as work:
         root=mkdir(os.path.join(work,"source"));enc=mkdir(os.path.join(work,"encrypted"));rec=mkdir(os.path.join(work,"recovery"))
-        key,cert,pin=fixture_key(rec,"right");wrong,_,_=fixture_key(rec,"wrong")
+        key,cert,pin=fixture_key(rec,"right");wrong,_,_=fixture_key(rec,"wrong");crypto_probe(cert,pin,key)
         # Two synthetic Maildirs incl empty directories and metadata. Identical
         # MIME in distinct path/flags stays two messages (no dedupe).
         a=mkdir(os.path.join(root,"mailbox-a"));b=mkdir(os.path.join(root,"mailbox-b"))

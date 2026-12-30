@@ -353,7 +353,10 @@ class Journal:
         # Store only digest/size of plaintext manifest. Caller encrypts manifest
         # in memory with separately pinned metadata custody cert before PUT.
         require(len(canonical(manifest))<=4*1024*1024,"closure_manifest_cap")
-        write_once(os.path.join(self.path,"closure-ready.json"),canonical({"manifest_sha256":digest(manifest),"manifest_bytes":len(canonical(manifest))}))
+        ready={"manifest_sha256":digest(manifest),"manifest_bytes":len(canonical(manifest))}
+        path=os.path.join(self.path,"closure-ready.json")
+        if os.path.exists(path):require(exact_json(path)==ready,"closure_ready_drift")
+        else:write_once(path,canonical(ready))
         return manifest
     def status(self):
         rows=self.records()
@@ -416,6 +419,22 @@ class ReaderJournal:
         p=os.path.join(path,"plan.json")
         if not os.path.exists(p):write_once(p,canonical(plan.p))
         require(exact_json(p)==plan.p,"reader_plan")
+        self.total=0;self.seen=set()
+        items={}
+        for name in os.listdir(self.path):
+            if name in ("plan.json","lock"):continue
+            z=re.fullmatch(r"([0-9]{8})\.(verify-intent|verified)",name)
+            require(z is not None,"reader_unknown_entry")
+            items.setdefault(int(z.group(1)),{})[z.group(2)]=exact_json(os.path.join(self.path,name))
+        require(sorted(items)==list(range(len(items))),"reader_sequence_gap")
+        for j in sorted(items):
+            x=items[j];require("verify-intent" in x,"reader_orphan")
+            old=x["verify-intent"];require(old["sequence"]==j,"reader_sequence")
+            self.total+=old["transport"]["bytes"]
+            if "verified" in x:
+                check_statement(self.plan,old,verify_signature(self.plan,x["verified"],self.pub));self.seen.add(j)
+            else:require(j==len(items)-1,"reader_pending_no_repeat")
+        self.plan.budget(self.total)
     def close(self):os.close(self.fd)
     def prove_once(self,intent,reader,restore_sink=None):
         require(reader.role=="reader" and intent["plan"]==self.plan.id,"reader_plan")
@@ -428,23 +447,12 @@ class ReaderJournal:
             envelope=exact_json(p)
             check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
             return envelope
-        # Strict contiguous journal, no unproven prior reads.
-        total=0;seen=set()
-        for name in os.listdir(self.path):
-            if name in ("plan.json","lock"):continue
-            m=re.fullmatch(r"([0-9]{8})\.(verify-intent|verified)",name)
-            require(m is not None,"reader_unknown_entry")
-            j=int(m.group(1))
-            if m.group(2)=="verify-intent":
-                old=exact_json(os.path.join(self.path,name));require(old["sequence"]==j,"reader_sequence")
-                pp=os.path.join(self.path,"%08d.verified"%j)
-                require(os.path.exists(pp),"reader_pending_no_repeat")
-                check_statement(self.plan,old,verify_signature(self.plan,exact_json(pp),self.pub))
-                total+=old["transport"]["bytes"];seen.add(j)
-        require(seen==set(range(seq)),"reader_sequence_gap")
-        self.plan.budget(total+intent["transport"]["bytes"])
+        require(self.seen==set(range(seq)),"reader_sequence_gap")
+        self.plan.budget(self.total+intent["transport"]["bytes"])
         write_once(i,canonical(intent))
+        self.total+=intent["transport"]["bytes"]
         envelope=independent_prove(self.plan,intent,reader,self.priv,restore_sink=restore_sink)
         check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
         write_once(p,canonical(envelope))
+        self.seen.add(seq)
         return envelope

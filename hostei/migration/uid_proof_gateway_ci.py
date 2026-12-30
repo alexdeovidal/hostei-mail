@@ -14,6 +14,11 @@ from source_stream_contract import Denied
 def main():
     check(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("FIXTURE_INTERNAL_DELIVERY")=="true","fixture only")
     a=Jmap("alice@example.org");b=Jmap("bob@example.org");admin=raw("Basic YWRtaW46Ym9vdHN0cmFwLXNlY3JldA==");admin.api=a.api
+    full=os.getenv("HOSTEI_FULL_NATIVE_LAUNCH")=="true"
+    specs=None
+    if full:
+        from native_full_launch_fixture import seed_native
+        specs=seed_native(a,b,pathlib.Path(os.environ["FIXTURE_CERT"]))
     docker("network","create","--internal","--subnet","172.28.199.0/24",NETWORK)
     keys=[]
     try:
@@ -25,12 +30,12 @@ def main():
             p=pathlib.Path(tmp);p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644)
-            now=int(time.time());cfg={"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[a.aid,b.aid],"expires":now+600,"work_until":now+300,"drain_until":now+480,"protocol_version":2,"append_workers":4,"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{a.aid:"alice@example.org",b.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}
+            now=int(time.time());cfg={"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[a.aid,b.aid],"expires":now+(900 if full else 600),"work_until":now+(600 if full else 300),"drain_until":now+(780 if full else 480),"protocol_version":2,"append_workers":4,"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{a.aid:"alice@example.org",b.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}
             (p/"config.json").write_text(json.dumps(cfg));(p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();db=sqlite3.connect(str(ledger/"receipts.sqlite"));schema(db);db.commit();db.close()
             subprocess.run(["sudo","chown","-R","2000:2000",str(ledger)],check=True);subprocess.run(["sudo","chmod","700",str(ledger)],check=True);subprocess.run(["sudo","chmod","600",str(ledger/"receipts.sqlite")],check=True)
             policy=p/"native";policy.mkdir()
-            win="synthetic-native-proof-v1";pol={"schema":1,"windowId":win,"configSha256":digest(cfg),"expiresAt":cfg["expires"],"accounts":{c.aid:{"nativeSpecSha256":"1"*64,"priorReceiptIds":[],"priorReceiptIdsSha256":prior_pin(c.aid,[])} for c in (a,b)}}
+            win="synthetic-native-proof-v1";pol={"schema":1,"windowId":win,"configSha256":digest(cfg),"expiresAt":cfg["expires"],"accounts":{c.aid:{"nativeSpecSha256":digest(specs[c.aid]) if full else "1"*64,"priorReceiptIds":[],"priorReceiptIdsSha256":prior_pin(c.aid,[])} for c in (a,b)}}
             (policy/"policy.json").write_bytes(canonical(pol));subprocess.run(["sudo","chown","-R","root:root",str(policy)],check=True);subprocess.run(["sudo","chmod","755",str(policy)],check=True);subprocess.run(["sudo","chmod","444",str(policy/"policy.json")],check=True)
             files=["scoped_https_gateway.py","envelope_receiver.py","local_imap_append.py","gateway_memory.py","window_health.py","uid_proof_gateway_lab.py","target_uid_readback_lab.py","native_baseline_lab.py","receipt_v2.py","indexed_jmap_runner.py","source_stream_contract.py"]
             mounts=[]
@@ -44,6 +49,12 @@ def main():
                         raise RuntimeError("gateway startup")
                     time.sleep(.5)
             else:raise RuntimeError("gateway startup timeout")
+            if full:
+                from native_full_launch_fixture import full_launch
+                full_launch(a,b,admin,keys,cfg,win,p,specs,NETWORK,GATE,SOURCE)
+                keys=[]
+                subprocess.run(["sudo","chown","-R",str(os.getuid())+":"+str(os.getgid()),str(ledger),str(policy)],check=True)
+                return
             scope={"windowId":win,"targetAccount":a.aid,"nativeSpecSha256":"1"*64,"priorReceiptIdsSha256":prior_pin(a.aid,[]),"expiresAt":cfg["drain_until"]}
             cb=TLSReadback(c,scope);check(cb([])["verified"]==0,"empty preflight proof")
             folder=a.mailbox("UID proof fixture")

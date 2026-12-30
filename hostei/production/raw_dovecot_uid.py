@@ -82,3 +82,16 @@ def uid_entries(root,folder,candidates):
         vv,nn,uids=parse(raw,names)
         return [dict(e,uidvalidity=vv,uid=uids[name]) for e,name in zip(candidates,names)]
     finally:os.close(fd)
+
+def prepare(root,index,folder,candidates,extra_metadata=()):
+    """Map twice around immutable selected index. Export rechecks all stats.
+    A mismatch quarantines the new index; never revise or overwrite it.
+    """
+    from raw_selected_partition import snapshot_selected
+    prefix=folder+b"/" if folder else b""
+    uidlist=prefix+b"dovecot-uidlist"
+    require(uidlist not in extra_metadata,"duplicate_uid_metadata")
+    entries=uid_entries(root,folder,candidates)
+    coverage=snapshot_selected(root,index,folder,entries,tuple(extra_metadata)+(uidlist,))
+    require(uid_entries(root,folder,candidates)==entries,"uid_mapping_drift")
+    return coverage

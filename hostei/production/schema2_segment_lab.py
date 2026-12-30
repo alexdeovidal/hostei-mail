@@ -5,6 +5,7 @@ needs independent verifier process/key custody and persistent snapshot/version
 protection; the local fake reader, HMAC and virtual pacing are not those proofs.
 """
 import hashlib
+import fcntl
 import hmac
 import json
 import math
@@ -32,11 +33,12 @@ class Window:
     def __init__(self,health,latency=.1,rate=8*1024**2,cap=CAP):
         need(0<latency<=10 and rate>0 and 0<cap<=CAP,"window_limits")
         self.health,self.latency,self.rate,self.cap=health,latency,rate,cap
-        self.elapsed=0.;self.calls=0;self.bytes=0
+        self.elapsed=0.;self.calls=0;self.bytes=0;self.ledger=None
     def can(self,calls,n):
-        return self.health() and self.elapsed+calls*self.latency+n/self.rate<=self.cap and self.bytes+n<=MAX_WINDOW_BYTES
-    def tick(self,n=0):
+        return self.health() and self.elapsed+calls*self.latency+n/self.rate<=self.cap and self.bytes+n<=MAX_WINDOW_BYTES and (self.ledger is None or self.ledger.budget_can(calls,n))
+    def tick(self,n=0,kind="meta"):
         need(self.can(1,n),"window_pressure_or_deadline")
+        if self.ledger is not None:self.ledger.reserve(n,kind)
         self.elapsed+=self.latency+n/self.rate;self.calls+=1;self.bytes+=n
 
 class IntentStore:
@@ -66,7 +68,7 @@ class IntentStore:
             need(r.key==key and r.sha256==sha and r.size==len(data),"ambiguous_receipt_mismatch")
             get_checked(self,r,mode,horizon,MAX_PART) # separate proof and bytes
             return r
-        self.w.tick(len(data))
+        self.w.tick(len(data),"put")
         return self.store.put_lock(key,data,sha,mode,horizon)
     def prove(self,k,v):
         self.w.tick()
@@ -75,7 +77,7 @@ class IntentStore:
         # Fake reader knows exact physical size; real adapter must derive it
         # from an authenticated receipt, not latest metadata.
         n=self.reader.size(k,v)
-        self.w.tick(n)
+        self.w.tick(n,"read")
         return self.reader.read(k,v)
 
 class FrozenLedger:
@@ -85,6 +87,11 @@ class FrozenLedger:
     def __init__(self,path,binding,writer_key,reader_key,snapshot,create=False):
         self.path=Path(path);private_parent(self.path)
         self.binding,self.writer_key,self.reader_key=binding,writer_key,reader_key
+        for k in ("max_network_bytes","max_put_bytes","max_requests"):
+            need(type(binding[k]) is int and binding[k]>0,"global_budget_required")
+        self.lock=os.fdopen(os.open(self.path.with_suffix(".lock"),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),"a+b")
+        try:fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:self.lock.close();raise GateError("segment_concurrent_window") from None
         self.intents=self.path.parent/"intents"
         if create:
             self.intents.mkdir(mode=0o700)
@@ -99,6 +106,9 @@ class FrozenLedger:
         self.db.execute("PRAGMA temp_store=FILE")
         if create:
             self.db.execute("CREATE TABLE items (seq INTEGER PRIMARY KEY, body BLOB NOT NULL, record BLOB, writer BLOB, reader BLOB)")
+            self.db.execute("CREATE TABLE budget (id INTEGER PRIMARY KEY, body BLOB NOT NULL, auth BLOB NOT NULL)")
+            initial={"network":0,"put":0,"requests":0}
+            self.db.execute("INSERT INTO budget VALUES(1,?,?)",(canon(initial),self.signed(initial,writer_key)))
             h=hashlib.sha256()
             prior=None;n=0
             for spec in snapshot.entries(): # must be canonical sorted, streamed
@@ -109,7 +119,7 @@ class FrozenLedger:
                 self.db.execute("INSERT INTO items(seq,body) VALUES(?,?)",(n,raw))
             need(h.hexdigest()==binding["snapshot_sha256"] and n>0,"frozen_snapshot_mismatch")
             self.db.commit()
-        self.validate()
+        self.validate();self.budget()
     def signed(self,doc,key):
         return hmac.new(key,canon(dict(binding=self.binding,doc=doc)),hashlib.sha256).digest()
     def validate(self):
@@ -138,7 +148,18 @@ class FrozenLedger:
         with self.db:
             c=self.db.execute("UPDATE items SET reader=? WHERE seq=? AND record=? AND reader IS NULL",(self.signed(doc,self.reader_key),seq,canon(rec)))
             need(c.rowcount==1,"reader_overwrite")
-    def close(self): self.db.close()
+    def budget(self):
+        raw,mac=self.db.execute("SELECT body,auth FROM budget WHERE id=1").fetchone()
+        d=strict_json(raw);need(hmac.compare_digest(mac,self.signed(d,self.writer_key)),"budget_auth")
+        return d
+    def budget_can(self,calls,n):
+        d=self.budget();return d["network"]+n<=self.binding["max_network_bytes"] and d["requests"]+calls<=self.binding["max_requests"]
+    def reserve(self,n,kind):
+        d=self.budget();d["network"]+=n;d["requests"]+=1
+        if kind=="put":d["put"]+=n
+        need(d["network"]<=self.binding["max_network_bytes"] and d["put"]<=self.binding["max_put_bytes"] and d["requests"]<=self.binding["max_requests"],"global_cost_budget")
+        with self.db:self.db.execute("UPDATE budget SET body=?,auth=? WHERE id=1",(canon(d),self.signed(d,self.writer_key)))
+    def close(self): self.db.close();self.lock.close()
 
 class Segments:
     def __init__(self,ledger,snapshot,store,reader,seal,open_,part=MAX_PART):
@@ -153,6 +174,7 @@ class Segments:
         need(self.source.guard(self.b["snapshot_sha256"]) is True,"snapshot_changed")
         need(utc(self.h)>=datetime.now(timezone.utc)+timedelta(days=30),"retention_horizon")
     def lift(self,w):
+        w.ledger=self.l
         return IntentStore(self.store,self.reader,self.l.intents,self.l.writer_key,w,self.mode,self.h)
     def copy_window(self,w):
         self.guard();self.l.validate()
@@ -162,7 +184,7 @@ class Segments:
         for seq,raw in self.l.db.execute("SELECT seq,body FROM items WHERE record IS NULL ORDER BY seq"):
             d=strict_json(raw);spec=Item(**d);parts=math.ceil(spec.size/self.part)
             if not w.can(1+5*parts,3*spec.size):break
-            w.tick(spec.size)
+            w.tick(spec.size,"source")
             rec=copy_item(spec,d,self.source,io,self.prefix,seq,self.mode,self.h,self.part)
             self.l.save(seq,rec);n+=1
         self.guard();return n

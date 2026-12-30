@@ -12,6 +12,7 @@ import raw_mail_backup_lab as m
 from raw_b2_transport import B2,Scope,Hold
 from raw_shard_journal import Plan,Journal,ReaderJournal,canonical,digest,independent_closure
 from raw_selected_partition import snapshot_selected,export_selected
+from raw_dovecot_uid import parse,uid_entries
 from raw_delta_plan import plan_delta,partitions,partial_manifest
 from raw_callback_rollback import matching_rules,validate
 from test_raw_b2_transport import Store,Gate
@@ -26,6 +27,25 @@ def folder(rows,uv=1,sub=True):
 def e(uid,k,n=20,flags=(),state="cur",sha="f"*64):
     return {"uid":uid,"maildir_key":b64(k),"flags":sorted(flags),"bytes":n,"mtime_ns":10,
             "device":1,"inode":uid or 999,"payload_sha256":sha,"state":state}
+
+class SourceUID(unittest.TestCase):
+    def test_v3_mapping_flags_and_negative(self):
+        raw=b"3 V123 N99 G" + b"a"*32 + b"\n7 W81 :older,S=20:2,\n12 :newer,S=28:2,S\n"
+        vv,nn,entries=parse(raw,[b"older,S=20:2,S",b"newer,S=28"])
+        self.assertEqual((vv,nn),(123,99))
+        self.assertEqual(entries,{b"older,S=20:2,S":7,b"newer,S=28":12})
+        for broken in (raw.replace(b"3 V",b"2 V"),raw+b"7 :other\n",raw+b"13 :older,S=20:2,\n",raw[:-1],raw.replace(b"N99",b"N7")):
+            with self.assertRaises(Hold):parse(broken,[b"older,S=20"])
+        with self.assertRaises(Hold):parse(raw,[b"unassigned"])
+        with self.assertRaises(Hold):parse(raw,[b"older,S=20",b"older,S=20:2,S"])
+    def test_real_file_metadata_only(self):
+        with tempfile.TemporaryDirectory() as p:
+            os.chmod(p,0o700)
+            write(os.path.join(p,"dovecot-uidlist"),b"3 V77 N100\n9 :sample:2,S\n")
+            actual=uid_entries(p,b"",[{"path":b"cur/sample:2,F","device":1,"inode":2,"bytes":8,"mtime_ns":9}])
+            self.assertEqual((actual[0]["uidvalidity"],actual[0]["uid"]),(77,9))
+            with self.assertRaises(Hold):
+                uid_entries(p,b"",[{"path":b"../sample","device":1,"inode":2,"bytes":8,"mtime_ns":9}])
 
 class Delta(unittest.TestCase):
     def test_uid_and_metadata_changes(self):

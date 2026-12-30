@@ -22,7 +22,7 @@ from typing import BinaryIO, Iterable, Protocol
 import uuid
 
 MOTOR_ID = "sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae"
-WEB_ID = "sha256:1d9ade3269726f0130c21a292f14f940daf8076a77224377809afeb9781c799f"
+WEB_ID = "sha256:eb2aea6e671888691f9f9f342cd1b82f66ccb67e75c6730c55c2bbb0e34be860"
 KINDS = frozenset(("blob", "native_chunk", "native_manifest", "backup_key",
                    "blob_key", "config_capsule"))
 REQUIRED_ONE = ("native_manifest", "backup_key", "blob_key", "config_capsule")

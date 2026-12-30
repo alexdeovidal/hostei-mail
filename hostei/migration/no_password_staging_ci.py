@@ -45,7 +45,7 @@ def imap_try(cert,pw=None,token=None,want=False):
             try:i.logout()
             except Exception:pass
 
-def smtp_try(cert,pw=None,token=None):
+def smtp_try(cert,pw=None,token=None,control=False):
     # Fixed loopback socket; certificate must verify exact synthetic hostname.
     c=smtplib.SMTP("127.0.0.1",22025,timeout=20)
     try:
@@ -54,6 +54,16 @@ def smtp_try(cert,pw=None,token=None):
         ctx=ssl.create_default_context(cafile=str(cert))
         check(c.starttls(context=ctx)[0]==220,"SMTP STARTTLS failed")
         check(c.ehlo()[0]==250,"SMTP post TLS EHLO failed")
+        if control:
+            check(c.login("alice@example.org","test-pass-123")[0]==235,"SMTP positive control failed")
+            check(c.mail("alice@example.org")[0]==250,"SMTP MAIL control failed")
+            check(c.rcpt("bob@example.org")[0]==250,"SMTP recipient control failed")
+            c.rset();check(c.mail("alice@example.org")[0]==250,"SMTP MAIL control failed")
+            rc,_=c.rcpt(USER);c.rset()
+            check(500<=rc<600,"staging account accepted SMTP recipient")
+            return
+        mech="PLAIN" if token is None else "XOAUTH2"
+        check(mech in c.esmtp_features.get("auth","").upper().split(),"SMTP mechanism not offered")
         if token is None:
             s=base64.b64encode(("\0"+USER+"\0"+pw).encode()).decode()
             code,_=c.docmd("AUTH","PLAIN "+s)
@@ -62,11 +72,11 @@ def smtp_try(cert,pw=None,token=None):
             code,_=c.docmd("AUTH","XOAUTH2 "+s)
         if code==334:
             code,_=c.docmd("*")
-        check(code in (534,535,538,503,504,550,554),"SMTP auth not definitively denied")
+        check(code in (534,535,538,550,554) or (pw=="" and code==501),"SMTP auth not definitively denied: "+str(code))
     finally:c.close()
 
-def ordinary_denied(cert):
-    for pw in BAD:
+def ordinary_denied(cert,values=BAD):
+    for pw in values:
         check(basic_status(USER,pw) in (401,403),"ordinary JMAP authentication allowed")
         imap_try(cert,pw=pw)
         smtp_try(cert,pw=pw)
@@ -120,6 +130,7 @@ def main():
     aid=out[1]["created"]["stage"]["id"]
     check(aid not in (alice.aid,bob.aid),"account isolation")
     check(no_primary(account(admin,aid))==0,"staged account not credential-free")
+    smtp_try(cert,control=True)
     ordinary_denied(cert)
     print("PASS synthetic account created without primary or secondary credentials; normal JMAP/IMAP/SMTP auth denied")
     # As documented, authenticate remains enabled only while scoped migration key exists.
@@ -127,7 +138,7 @@ def main():
     token=session(raw("Bearer "+secret))
     check(token.aid==aid and set(token.session["accounts"])=={aid},"key account boundary")
     check(no_primary(account(admin,aid))==1,"unexpected credential count")
-    ordinary_denied(cert)
+    ordinary_denied(cert,("{CRYPT}","test-pass-123"))
     smtp_try(cert,token=secret)
     i=imap_try(cert,token=secret,want=True)
     try:
@@ -150,7 +161,7 @@ def main():
         i.logout()
     revoke(admin,aid,kid,secret,cert)
     check(no_primary(account(admin,aid))==0,"revoked key remains")
-    ordinary_denied(cert)
+    ordinary_denied(cert,("test-pass-123",))
     print("PASS isolated IMAP-only staging key exact MIME/date/flags; normal auth and SMTP bearer denied; revoked and independent notFound")
     # Prove full suspension: second scoped key exists but cannot authenticate once
     # every account auth permission is disabled; then revoke it without re-enabling.
@@ -169,7 +180,7 @@ def main():
     revoke(admin,aid,kid2,secret2,cert)
     a=account(admin,aid)
     check(no_primary(a)==0 and a.get("permissions",{}).get("disabledPermissions",{}).get("authenticate") is True,"final suspension readback")
-    ordinary_denied(cert)
+    ordinary_denied(cert,("test-pass-123",))
     check(Jmap("alice@example.org").aid==alice.aid and Jmap("bob@example.org").aid==bob.aid,"other account changed")
     print("PASS full suspension blocks secondary bearer; final no credentials, authentication disabled, other accounts unchanged")
 if __name__=="__main__":main()

@@ -28,6 +28,14 @@ def e(uid,k,n=20,flags=(),state="cur",sha="f"*64):
     return {"uid":uid,"maildir_key":b64(k),"flags":sorted(flags),"bytes":n,"mtime_ns":10,
             "device":1,"inode":uid or 999,"payload_sha256":sha,"state":state}
 
+class SourceHealth(unittest.TestCase):
+    def test_writer_overlap_and_pressure(self):
+        from raw_source_health import classify
+        s={"load1":1.5,"iowait":2,"mem_mib":48000,"raid_ok":True,"writer_states":["active","inactive"],"swap_io":0,"deadline":int(time.time())+60}
+        self.assertTrue(classify(s))
+        for change in ({"writer_states":["active","active"]},{"writer_states":["unknown","inactive"]},{"iowait":5.1},{"load1":4.1},{"swap_io":1},{"mem_mib":8191},{"raid_ok":False},{"deadline":1}):
+            with self.assertRaises(Hold):classify(dict(s,**change))
+
 class SourceUID(unittest.TestCase):
     def test_v3_mapping_flags_and_negative(self):
         raw=b"3 V123 N99 G" + b"a"*32 + b"\n7 W81 :older,S=20:2,\n12 :newer,S=28:2,S\n"

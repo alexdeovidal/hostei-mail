@@ -4,6 +4,7 @@ The source may never hold the reader signing private key.
 """
 import base64
 import hashlib
+import fcntl
 import json
 import os
 import re
@@ -187,25 +188,33 @@ def independent_prove(plan,intent,reader,private_key):
 
 
 class Journal:
-    """Immutable intention files and signed per-shard receipts. Caller holds
-    an exclusive process lock (separate unit) and must not copy journal files.
+    """Immutable intention files and signed per-shard receipts. Holds
+    an exclusive process lock; never copy journal files while active.
     Crash during any O_EXCL write => invalid/missing proof, fail closed.
     """
     def __init__(self,path,plan,pubkey,create=False):
         private_dir(path)
         self.path=path; self.plan=plan; self.pubkey=pubkey
+        self.lockfd=os.open(os.path.join(path,'lock'),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+        st=os.fstat(self.lockfd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1,'lock_mode')
+        try: fcntl.flock(self.lockfd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.lockfd);raise Hold('writer_locked')
         require(hashlib.sha256(read_private(pubkey,65536)).hexdigest()==plan.p["signing_public_sha256"],"public_key_pin")
         self.pfile=os.path.join(path,"plan.json")
         if create:write_once(self.pfile,canonical(plan.p))
         require(exact_json(self.pfile)==plan.p,"plan_drift")
         self.records()
+    def close(self):
+        os.close(self.lockfd)
     def _name(self,seq,kind):
         require(type(seq) is int and 0<=seq<100000 and kind in ("intent","proof","ack"),"sequence")
         return os.path.join(self.path,"%08d.%s"%(seq,kind))
     def records(self):
         items={}
         for name in os.listdir(self.path):
-            if name in ("plan.json","closure-ready.json"):
+            if name in ("plan.json","closure-ready.json","lock"):
                 continue
             m=re.fullmatch(r"([0-9]{8})\.(intent|proof|ack)",name)
             require(m is not None,"unknown_journal_entry")
@@ -303,16 +312,27 @@ class Journal:
                 "verified":sum("proof" in x for x in rows.values()),
                 "pending":sum("proof" not in x for x in rows.values()),
                 "reserved_bytes":sum(x["intent"]["transport"]["bytes"] for x in rows.values()),
-                "scope_sealed":bool(rows) and rows[len(rows)-1]["intent"]["kind"]=="closure" and "proof" in rows[len(rows)-1],
+                "closure_uploaded_verified":bool(rows) and rows[len(rows)-1]["intent"]["kind"]=="closure" and "proof" in rows[len(rows)-1],
                 "cost_micro":self.plan.budget(sum(x["intent"]["transport"]["bytes"] for x in rows.values()))}
 
 
-def independent_closure(plan, intents_and_proofs, reader, pubkey):
+def independent_closure(plan, intents_and_proofs, reader, pubkey, decrypted_manifest):
     """Reader checks entire remote prefix exactly against signed proof set.
     No GET repetition; per-version full GET proofs were created independently.
     """
     require(reader.role=="reader","reader_only")
-    require(bool(intents_and_proofs),"closure_empty")
+    require(len(intents_and_proofs)>=2,"closure_empty")
+    require([x["intent"]["sequence"] for x in intents_and_proofs]==list(range(len(intents_and_proofs))) and
+            all(x["intent"]["kind"]=="shard" for x in intents_and_proofs[:-1]) and
+            intents_and_proofs[-1]["intent"]["kind"]=="closure","closure_order")
+    # Independent custodian must obtain decrypted_manifest only after authenticating
+    # exact closure ciphertext and verifying its version-specific receipt.
+    require(decrypted_manifest["schema"]==1 and decrypted_manifest["plan"]==plan.id and
+            decrypted_manifest["shards"]==intents_and_proofs[:-1],"manifest_binding")
+    coverage=decrypted_manifest["coverage"]
+    require(coverage["snapshot"]==plan.p["snapshot"] and coverage["records"]==plan.p["expected_records"] and
+            coverage["files"]==plan.p["expected_files"] and coverage["logical_file_bytes"]==plan.p["expected_file_bytes"] and
+            coverage["shards"]==len(intents_and_proofs)-1 and coverage["records"]==sum(x["intent"]["packer"]["records"] for x in intents_and_proofs[:-1]),"manifest_coverage")
     expected={}
     for entry in intents_and_proofs:
         i=entry["intent"]
@@ -331,3 +351,52 @@ def independent_closure(plan, intents_and_proofs, reader, pubkey):
         seen.add(key)
     require(seen==set(expected),"closure_missing")
     return {"versions":len(seen),"bytes":sum(x[0]["transport"]["bytes"] for x in expected.values())}
+
+class ReaderJournal:
+    """Independent host only. Reserve one full GET per immutable source intent;
+    timeout leaves proof missing, never re-read automatically. A completed
+    proof is returned from durable storage without repeating the GET.
+    """
+    def __init__(self,path,plan,public_key,private_key):
+        private_dir(path);self.path=path;self.plan=plan;self.pub=public_key;self.priv=private_key
+        self.fd=os.open(os.path.join(path,"lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+        st=os.fstat(self.fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1,"reader_lock")
+        try: fcntl.flock(self.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd);raise Hold("reader_locked")
+        p=os.path.join(path,"plan.json")
+        if not os.path.exists(p):write_once(p,canonical(plan.p))
+        require(exact_json(p)==plan.p,"reader_plan")
+    def close(self):os.close(self.fd)
+    def prove_once(self,intent,reader):
+        require(reader.role=="reader" and intent["plan"]==self.plan.id,"reader_plan")
+        seq=intent["sequence"];require(type(seq) is int and 0<=seq<100000,"sequence")
+        base=os.path.join(self.path,"%08d"%seq)
+        i=base+".verify-intent";p=base+".verified"
+        if os.path.exists(i):
+            require(exact_json(i)==intent,"reader_intent_mismatch")
+            require(os.path.exists(p),"reader_pending_no_repeat")
+            envelope=exact_json(p)
+            check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
+            return envelope
+        # Strict contiguous journal, no unproven prior reads.
+        total=0;seen=set()
+        for name in os.listdir(self.path):
+            if name in ("plan.json","lock"):continue
+            m=re.fullmatch(r"([0-9]{8})\.(verify-intent|verified)",name)
+            require(m is not None,"reader_unknown_entry")
+            j=int(m.group(1))
+            if m.group(2)=="verify-intent":
+                old=exact_json(os.path.join(self.path,name));require(old["sequence"]==j,"reader_sequence")
+                pp=os.path.join(self.path,"%08d.verified"%j)
+                require(os.path.exists(pp),"reader_pending_no_repeat")
+                check_statement(self.plan,old,verify_signature(self.plan,exact_json(pp),self.pub))
+                total+=old["transport"]["bytes"];seen.add(j)
+        require(seen==set(range(seq)),"reader_sequence_gap")
+        self.plan.budget(total+intent["transport"]["bytes"])
+        write_once(i,canonical(intent))
+        envelope=independent_prove(self.plan,intent,reader,self.priv)
+        check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
+        write_once(p,canonical(envelope))
+        return envelope

@@ -90,7 +90,7 @@ def main():
         file(os.path.join(b,"cur","duplicate:2,F"),8192,b"Subject: duplicate\r\n\r\n")
         file(os.path.join(a,"dovecot-keywords"),18,b"0 customer\n")
         file(os.path.join(b,"subscriptions"),12,b"INBOX\n.Empty\n")
-        file(os.path.join(a,"cur","utf8-\u00e7:2,R"),2048,b"synthetic")
+        file(os.fsencode(a)+b"/cur/utf8-\xc3\xa7:2,R",2048,b"synthetic")
         # Non-UTF8 path byte is preserved on POSIX, never decoded as Unicode.
         file(os.fsencode(b)+b"/cur/raw-\xff:2,S",2048,b"opaque filename")
         for p,dirs,files in os.walk(root,topdown=False):
@@ -101,7 +101,49 @@ def main():
         reject(lambda:list(m.export_shards(root,index,sid,too_small,cert,pin,64*m.MIB)),"oversize")
         # Wrong certificate pin must refuse before encrypted staging.
         reject(lambda:list(m.export_shards(root,index,sid,enc,cert,"0"*64)),"wrong certificate")
-        receipts=list(m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB))
+        # Simulate interruption after first shard independently read back. Its
+        # original random ciphertext is pinned and may not be regenerated.
+        g=m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB)
+        first=next(g);g.close()
+        remote=mkdir(os.path.join(rec,"reader-ciphertext"))
+        shutil.copyfile(os.path.join(enc,first["name"]),os.path.join(remote,first["name"]))
+        os.chmod(os.path.join(remote,first["name"]),0o600)
+        def reader_proof(r):
+            if r!=first:return False
+            p=os.path.join(remote,r["name"])
+            with open(p,"rb") as f:
+                return os.stat(p).st_size==r["stored_bytes"] and m.sha_file(f,r["stored_bytes"])==r["sha256"]
+        assert reader_proof(first)
+        # Fixture-only removal of its exact local scratch after separate readback.
+        os.unlink(os.path.join(enc,first["name"]))
+        reject(lambda:list(m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB,[first])),"resume needs reader")
+        reject(lambda:list(m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB,[first],lambda _:False)),"resume no proof")
+        wrong_plan=dict(first,records=first["records"]+1)
+        reject(lambda:list(m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB,[wrong_plan],lambda _:True)),"resume mismatch")
+        new=list(m.export_shards(root,index,sid,enc,cert,pin,128*m.MIB,[first],reader_proof))
+        assert new and not os.path.exists(os.path.join(enc,first["name"])) and reader_proof(first)
+        for r in new:
+            shutil.copyfile(os.path.join(enc,r["name"]),os.path.join(remote,r["name"]))
+            os.chmod(os.path.join(remote,r["name"]),0o600)
+        receipts=[first]+new;enc=remote
+        closure=m.source_closure(root,index,sid,receipts,128*m.MIB)
+        assert closure["records"]==count and closure["files"]==8 and closure["shards"]==len(receipts) and closure["source_unchanged"] is True
+        assert closure["logical_file_bytes"]==105*m.MIB+62*m.MIB+2*8192+18+12+2*2048
+        reject(lambda:m.source_closure(root,index,sid,receipts[:1],128*m.MIB),"closure short")
+        reject(lambda:m.source_closure(root,index,sid,[wrong_plan]+new,128*m.MIB),"closure mismatch")
+        print("PASS interrupted prefix, independent ciphertext proof/no regeneration, exact closure records/files/bytes",flush=True)
+        # Separate metadata key and authenticated encrypted closure; payload in RAM only.
+        meta=mkdir(os.path.join(work,"metadata-encrypted"));mkey,mcert,mpin=fixture_key(rec,"metadata")
+        payload=m.canon({"source":closure,"receipts":receipts})
+        reject(lambda:m.seal_manifest_bytes(payload,meta,sid,cert,pin,pin),"recipient not separated")
+        mr=m.seal_manifest_bytes(payload,meta,sid,mcert,mpin,pin)
+        assert os.listdir(meta)==["closure.hmeta"]
+        assert m.open_manifest_bytes(meta,mr,sid,mpin,pin,mkey)==payload
+        reject(lambda:m.open_manifest_bytes(meta,mr,sid,mpin,pin,key),"wrong metadata key")
+        changed=bad_receipt(meta,mr,mr["stored_bytes"]-1)
+        reject(lambda:m.open_manifest_bytes(meta,changed,sid,mpin,pin,mkey),"metadata HMAC")
+        bad_receipt(meta,mr,mr["stored_bytes"]-1)
+        print("PASS separate metadata recovery, RAM manifest, wrong key/tag denied",flush=True)
         assert len(receipts)>=2 and all(0<r["stored_bytes"]<=128*m.MIB for r in receipts)
         assert sum(r["records"] for r in receipts)==count
         assert sorted(os.listdir(enc))==sorted(r["name"] for r in receipts)
@@ -153,6 +195,7 @@ def main():
         g=m.export_shards(root,index,sid,drift,cert,pin,128*m.MIB);next(g)
         with open(os.path.join(b,"new","medium"),"ab") as f:f.write(b"changed")
         reject(lambda:list(g),"source changed after first shard")
+        reject(lambda:m.source_closure(root,index,sid,receipts,128*m.MIB),"closure changed source")
         reject(lambda:list(m.export_shards(root,index,sid,mkdir(os.path.join(work,"changed")),cert,pin,128*m.MIB)),"source changed before shard")
         linkroot=mkdir(os.path.join(work,"links"))
         os.symlink(os.path.join(root,"mailbox-a"),os.path.join(linkroot,"bad"))

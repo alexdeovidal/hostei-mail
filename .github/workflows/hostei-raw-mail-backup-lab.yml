@@ -1,0 +1,54 @@
+name: Hostei raw mail backup laboratory
+on:
+  push:
+    branches: [hostei-raw-mail-backup-lab]
+permissions:
+  contents: read
+jobs:
+  current:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Exact synthetic streaming roundtrip and negative tests
+        run: |
+          set -euo pipefail
+          python3 --version
+          openssl version
+          python3 -m py_compile hostei/migration/raw_mail_backup_lab.py hostei/migration/raw_mail_backup_ci.py
+          python3 hostei/migration/raw_mail_backup_ci.py
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Qualified legacy CentOS 7 sandbox (no production install)
+        run: |
+          set -euo pipefail
+          docker pull docker.io/library/centos:7
+          docker image inspect docker.io/library/centos:7 --format '{{json .RepoDigests}}'
+          cat > "$RUNNER_TEMP/legacy-test.sh" <<'SH'
+          set -euo pipefail
+          cat > /etc/yum.repos.d/hostei-ci-vault.repo <<'EOF'
+          [hostei-vault-base]
+          name=CentOS 7.9.2009 base archival fixture
+          baseurl=https://vault.centos.org/7.9.2009/os/x86_64/
+          enabled=1
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7
+          sslverify=1
+          [hostei-vault-updates]
+          name=CentOS 7.9.2009 updates archival fixture
+          baseurl=https://vault.centos.org/7.9.2009/updates/x86_64/
+          enabled=1
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7
+          sslverify=1
+          EOF
+          yum -y --disablerepo='*' --enablerepo=hostei-vault-base,hostei-vault-updates install python3 openssl
+          python3 --version | grep -E '^Python 3\.6\.'
+          openssl version | grep -E '^OpenSSL 1\.0\.2k-fips '
+          rpm -q python3 openssl openssl-libs
+          python3 -B /work/hostei/migration/raw_mail_backup_ci.py
+          SH
+          docker run --rm -e GITHUB_ACTIONS=true -v "$GITHUB_WORKSPACE:/work:ro" -v "$RUNNER_TEMP/legacy-test.sh:/legacy-test.sh:ro" docker.io/library/centos:7 bash /legacy-test.sh

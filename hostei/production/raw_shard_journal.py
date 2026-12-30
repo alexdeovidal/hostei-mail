@@ -436,6 +436,14 @@ class ReaderJournal:
             else:require(j==len(items)-1,"reader_pending_no_repeat")
         self.plan.budget(self.total)
     def close(self):os.close(self.fd)
+    def lookup_only(self,intent):
+        require(intent["plan"]==self.plan.id and type(intent["sequence"]) is int and 0<=intent["sequence"]<100000,"reader_plan")
+        base=os.path.join(self.path,"%08d"%intent["sequence"])
+        i=base+".verify-intent";p=base+".verified"
+        require(os.path.exists(i) and os.path.exists(p) and exact_json(i)==intent,"reader_pending_no_repeat")
+        envelope=exact_json(p)
+        check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
+        return envelope
     def prove_once(self,intent,reader,restore_sink=None):
         require(reader.role=="reader" and intent["plan"]==self.plan.id,"reader_plan")
         seq=intent["sequence"];require(type(seq) is int and 0<=seq<100000,"sequence")

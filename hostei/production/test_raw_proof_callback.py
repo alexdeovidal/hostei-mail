@@ -65,7 +65,8 @@ class Protocol(unittest.TestCase):
             server_ctx=tls_context(True,sc,sk,cc,sp,cp)
             client_ctx=tls_context(False,cc,ck,sc,cp,sp)
             wrong_ctx=tls_context(False,wc,wk,sc,wp,sp)
-            srv=ProofServer(("127.0.0.1",0),"127.0.0.1",plan,server_ctx,cp,reader,factory)
+            closure_dir=mkdir(base,"closure-ciphertext")
+            srv=ProofServer(("127.0.0.1",0),"127.0.0.1",plan,server_ctx,cp,reader,factory,closure_dir)
             thread=threading.Thread(target=srv.serve_forever,kwargs={"poll_interval":0.05},daemon=True)
             thread.start()
             port=srv.server_address[1]
@@ -96,9 +97,25 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(cli.request_once(i,5),signed)  # Repeated endpoint is read-only lookup.
                 self.assertEqual(count[0],1)
                 self.assertEqual(store.puts,1)
+                self.assertEqual(os.listdir(closure_dir),[])
+                closure=b"synthetic opaque closure ciphertext"
+                sh=hashlib.sha256(closure).hexdigest()
+                tr2={"key":scope.object_key(sh),"sha256":sh,"sha1":hashlib.sha1(closure).hexdigest(),"bytes":len(closure)}
+                cp2={"schema":1,"snapshot":cfg["snapshot"],"plain_bytes":1,"stored_bytes":len(closure),"sha256":sh,"name":"closure.hmeta","manifest_sha256":"a"*64}
+                i2={"schema":1,"plan":plan.id,"sequence":1,"kind":"closure","packer":cp2,"transport":tr2}
+                store.role="writer";writer2=B2(creds,"writer",scope,gate,opener=store)
+                p2=os.path.join(base,"cipher2");write(p2,closure)
+                with open(p2,"rb") as f:writer2.upload_once(tr2,f)
+                proof2=cli.request_once(i2,5)
+                self.assertEqual(count[0],2)
+                with open(os.path.join(closure_dir,"closure.hmeta"),"rb") as f:self.assertEqual(f.read(),closure)
+                self.assertEqual(cli.reconcile_status_once(i2,5),proof2)
+                self.assertEqual(cli.request_once(i2,5),proof2)
+                self.assertEqual(count[0],2)
+                self.assertEqual(store.puts,2)
                 plan.p["deadline"]=int(time.time())-1
                 with self.assertRaises(Hold):cli.reconcile_status_once(i,5)
-                self.assertEqual(count[0],1)
+                self.assertEqual(count[0],2)
             finally:
                 srv.shutdown();srv.server_close();thread.join(2)
                 j.close();reader.close()

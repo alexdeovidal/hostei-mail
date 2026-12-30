@@ -60,8 +60,10 @@ class SourceUID(unittest.TestCase):
         vv,nn,entries=parse(raw,[b"older,S=20:2,S",b"newer,S=28"])
         self.assertEqual((vv,nn),(123,99))
         self.assertEqual(entries,{b"older,S=20:2,S":7,b"newer,S=28":12})
-        for broken in (raw.replace(b"3 V",b"2 V"),raw+b"7 :other\n",raw+b"13 :older,S=20:2,\n",raw[:-1],raw.replace(b"N99",b"N7")):
+        for broken in (raw.replace(b"3 V",b"2 V"),raw+b"7 :other\n",raw+b"13 :older,S=20:2,\n",raw[:-1],raw+b"4294967295 :overflow\n",raw+b"10 :unordered\n"):
             with self.assertRaises(Hold):parse(broken,[b"older,S=20"])
+        stale=raw.replace(b"N99",b"N7")
+        self.assertEqual(parse(stale,[b"older,S=20"]),(123,13,{b"older,S=20":7}))
         with self.assertRaises(Hold):parse(raw,[b"unassigned"])
         with self.assertRaises(Hold):parse(raw,[b"older,S=20",b"older,S=20:2,S"])
     def test_prepare_with_exact_metadata(self):

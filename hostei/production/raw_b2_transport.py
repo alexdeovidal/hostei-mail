@@ -137,7 +137,7 @@ class Scope:
         require(re.fullmatch(r"[a-z0-9-]{6,63}", bucket) is not None and
                 re.fullmatch(r"[a-f0-9]{24}", bucket_id) is not None and
                 PREFIX.fullmatch(prefix), "scope")
-        require(type(expires) is int and time.time() < expires <= time.time() + 86400,
+        require(type(expires) is int and time.time() < expires <= time.time() + 172800,
                 "scope_expiry")
         require(type(retention_ms) is int and retention_ms >= expires * 1000 + MIN_LOCK_MS,
                 "retention_minimum")

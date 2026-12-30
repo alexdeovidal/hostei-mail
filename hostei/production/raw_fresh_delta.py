@@ -77,7 +77,9 @@ def inventory(root,whitelist,cutoff_ns,baseline,health,deadline):
                 need(statpin(os.fstat(a))==before,"account_dir_drift")
             finally:os.close(a)
         check(health,deadline)
-        return {"status":"PARTIAL","folders":out,"missing_accounts":missing,"global_complete":False}
+        present={x["folder"] for x in out}
+        missing_folders=sorted(x for x in baseline if x.split("/",1)[0] in whitelist and x not in present)
+        return {"status":"PARTIAL","folders":out,"missing_accounts":missing,"missing_historical_folders_validation_only":missing_folders,"global_complete":False}
     finally:os.close(fd)
 
 def read_uidmap(fd):

@@ -35,10 +35,13 @@ def matching_rules(text,c):
     """
     result=[]
     for line in text.splitlines():
-        if c["comment"] not in line:continue
         try:t=shlex.split(line)
         except Exception:raise ValueError("rule_parse")
-        require(t and t[0]=="ufw" and "allow" in t and "comment" in t and
+        exact=False
+        if t and t[0]=="ufw" and all(k in t for k in ("allow","from","to","port","proto")):
+            exact=(t[t.index("from")+1] in (c["source_ip"],c["source_ip"]+"/32") and t[t.index("to")+1]==c["listen_ip"] and t[t.index("port")+1]==str(c["port"]) and t[t.index("proto")+1]=="tcp")
+        if not exact and c["comment"] not in line:continue
+        require(exact and t and t[0]=="ufw" and "allow" in t and "comment" in t and
                 t[t.index("comment")+1]==c["comment"] and
                 t[t.index("from")+1] in (c["source_ip"],c["source_ip"]+"/32") and
                 t[t.index("to")+1]==c["listen_ip"] and t[t.index("port")+1]==str(c["port"]) and

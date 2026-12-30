@@ -109,11 +109,36 @@ jobs:
           find package -type d -name __pycache__ -exec rm -r {} +
           printf '%s\n' 'source=07e359659e305a8b56e0c71d0640c91dc0e6dd4f' 'guard=7986418ba572c245efbd5ecc2d30602c8c844c05' 'synthetic only; separate action-time approval required; no deployment authorization' > package/PROVENANCE
           (cd package && sha256sum *.py PROVENANCE > SHA256SUMS && sha256sum -c SHA256SUMS)
-      - name: Python 3.6 exact generic package import diagnostic
+      - name: Python 3.8 exact generic package import diagnostic
         run: |
           set -euo pipefail
-          docker pull python@sha256:e10aa83604948c6d8d9f72a9a20193d84bb2dbe550b725eb5208387117fde065
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -v "$PWD/package:/pkg:ro" -w /pkg python@sha256:e10aa83604948c6d8d9f72a9a20193d84bb2dbe550b725eb5208387117fde065 python -B -c 'import sys,sqlite3,glob,subprocess,os,importlib.util; print("RUNTIME",sys.version,sqlite3.sqlite_version); assert sys.version_info[:2]==(3,6); print("DATACLASSES_PRESENT",bool(importlib.util.find_spec("dataclasses"))); bad=[]; modules=[os.path.basename(x)[:-3] for x in sorted(glob.glob("*.py"))]; exec("for mod in modules:\\n p=subprocess.run([sys.executable,\"-B\",\"-c\",\"import \"+mod],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)\\n print(\"IMPORT\",mod,\"PASS\" if p.returncode==0 else p.stderr.decode().strip().splitlines()[-1]); bad.extend([mod] if p.returncode else [])"); print("FAILED_MODULES",len(bad)); sys.exit(bool(bad))'
+          docker pull python:3.8.18-slim-bullseye
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges -v "$PWD/package:/pkg:ro" -w /pkg python:3.8.18-slim-bullseye python -B - <<'PY'
+          import sys,sqlite3,glob,subprocess,os,pathlib,tempfile,hashlib,dataclasses
+          print("RUNTIME",sys.version,sqlite3.sqlite_version)
+          assert sys.version_info[:3]==(3,8,18)
+          bad=[]
+          for name in sorted(glob.glob("*.py")):
+              mod=os.path.basename(name)[:-3]
+              p=subprocess.run([sys.executable,"-B","-c","import "+mod],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+              print("IMPORT",mod,"PASS" if p.returncode==0 else p.stderr.decode().strip().splitlines()[-1])
+              if p.returncode:bad.append(mod)
+          assert not bad,bad
+          from window_job import protected_db
+          with tempfile.TemporaryDirectory() as temp:
+              p=pathlib.Path(temp)/"journal.sqlite"
+              db=sqlite3.connect(str(p));db.execute("CREATE TABLE example(n INTEGER)");db.execute("INSERT INTO example VALUES(1)");db.commit();db.close();os.chmod(str(p),0o600)
+              original=hashlib.sha256(p.read_bytes()).hexdigest()
+              db=protected_db(str(p))
+              assert db.execute("SELECT n FROM example").fetchall()==[(1,)]
+              try:db.execute("INSERT INTO example VALUES(2)")
+              except sqlite3.OperationalError:pass
+              else:raise AssertionError("read-only protection failed")
+              db.close()
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==original
+              assert not list(pathlib.Path(temp).glob("*-journal"))
+          print("EXACT_PACKAGE_IMPORT_AND_READONLY_PASS")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: autonomous-candidate-pinned

@@ -23,7 +23,14 @@ class WindowSource(Source):
         require(self.root==pathlib.Path("/var/vmail")/domain and self.root.resolve()==self.root and self.root.is_dir(),"approved source root")
         self.accounts={account};self.db=protected_db(c["index"])
         require(self.db.execute("SELECT domain,status FROM checkpoint").fetchall()==[(domain,"INVENTORIED_ONLY")],"checkpoint mismatch")
-def check_counts(client,j,account,boxes):
+def check_counts(client,j,account,boxes,native_gate=None,uid_readback=None):
+    # Post-cutover opt-in only through separately qualified native identity gate.
+    # No count offsets, no fake receipts, and unchanged legacy default.
+    require((native_gate is None)==(uid_readback is None),"native gate/readback pair")
+    if native_gate is not None:
+        from native_baseline_lab import FrozenNativeBaseline
+        require(isinstance(native_gate,FrozenNativeBaseline),"qualified native gate")
+        return native_gate.check(client,j,account,boxes,uid_readback)
     # Per-folder, not solely sum. Extra destination folders must be empty.
     rows=client.call("Mailbox/get",{})["list"]
     actual={x["id"]:x["totalEmails"] for x in rows}

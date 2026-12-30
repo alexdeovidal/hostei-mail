@@ -242,7 +242,7 @@ class Journal:
     def close(self):
         os.close(self.lockfd)
     def _name(self,seq,kind):
-        require(type(seq) is int and 0<=seq<100000 and kind in ("intent","proof","ack"),"sequence")
+        require(type(seq) is int and 0<=seq<100000 and kind in ("intent","proof","ack","request"),"sequence")
         return os.path.join(self.path,"%08d.%s"%(seq,kind))
     def records(self):
         if self._rows is not None:return self._rows
@@ -250,7 +250,7 @@ class Journal:
         for name in os.listdir(self.path):
             if name in ("plan.json","closure-ready.json","lock"):
                 continue
-            m=re.fullmatch(r"([0-9]{8})\.(intent|proof|ack)",name)
+            m=re.fullmatch(r"([0-9]{8})\.(intent|proof|ack|request)",name)
             require(m is not None,"unknown_journal_entry")
             seq=int(m.group(1));items.setdefault(seq,{})[m.group(2)]=exact_json(os.path.join(self.path,name))
         require(sorted(items)==list(range(len(items))),"sequence_gap")
@@ -272,6 +272,7 @@ class Journal:
             else:
                 require(seq==len(items)-1 and os.path.exists(os.path.join(self.path,"closure-ready.json")),"closure_order")
                 closure_receipt(self.plan,i["packer"],i["transport"],exact_json(os.path.join(self.path,"closure-ready.json")))
+            if "request" in rec:require(rec["request"]=={"intent_sha256":digest(i)},"request_pin")
             if "ack" in rec:
                 require(set(rec["ack"])=={"version_id"} and isinstance(rec["ack"]["version_id"],str),"ack_format")
             if "proof" in rec:
@@ -330,6 +331,16 @@ class Journal:
         write_once(self._name(intent["sequence"],"ack"),canonical({"version_id":version}))
         self._rows[intent["sequence"]]["ack"]={"version_id":version}
         return intent
+    def mark_proof_request(self,intent):
+        rows=self.records();seq=intent["sequence"]
+        require(seq==len(rows)-1 and rows[seq]["intent"]==intent and "proof" not in rows[seq],"request_scope")
+        if "request" in rows[seq]:
+            require(rows[seq]["request"]=={"intent_sha256":digest(intent)},"request_pin")
+            return False
+        rec={"intent_sha256":digest(intent)}
+        write_once(self._name(seq,"request"),canonical(rec))
+        self._rows[seq]["request"]=rec
+        return True
     def adopt(self,envelope):
         rows=self.records()
         require(bool(rows),"no_intent")
@@ -436,6 +447,9 @@ class ReaderJournal:
             else:require(j==len(items)-1,"reader_pending_no_repeat")
         self.plan.budget(self.total)
     def close(self):os.close(self.fd)
+    def has_attempt(self,intent):
+        require(intent["plan"]==self.plan.id and type(intent["sequence"]) is int and 0<=intent["sequence"]<100000,"reader_plan")
+        return os.path.exists(os.path.join(self.path,"%08d.verify-intent"%intent["sequence"]))
     def lookup_only(self,intent):
         require(intent["plan"]==self.plan.id and type(intent["sequence"]) is int and 0<=intent["sequence"]<100000,"reader_plan")
         base=os.path.join(self.path,"%08d"%intent["sequence"])

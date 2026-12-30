@@ -201,9 +201,9 @@ def check_statement(plan,intent,proof):
     return proof
 
 
-def independent_prove(plan,intent,reader,private_key):
+def independent_prove(plan,intent,reader,private_key,restore_sink=None):
     require(reader.role=="reader","reader_only")
-    got=reader.prove(intent["transport"])
+    got=reader.prove(intent["transport"],restore_sink=restore_sink)
     require({k:got[k] for k in intent["transport"]}==intent["transport"],"reader_mismatch")
     statement={"schema":1,"plan":plan.id,"intent_sha256":digest(intent),
                "receipt":intent["transport"],"version_id":got["version_id"],
@@ -388,14 +388,14 @@ class ReaderJournal:
         if not os.path.exists(p):write_once(p,canonical(plan.p))
         require(exact_json(p)==plan.p,"reader_plan")
     def close(self):os.close(self.fd)
-    def prove_once(self,intent,reader):
+    def prove_once(self,intent,reader,restore_sink=None):
         require(reader.role=="reader" and intent["plan"]==self.plan.id,"reader_plan")
         seq=intent["sequence"];require(type(seq) is int and 0<=seq<100000,"sequence")
         base=os.path.join(self.path,"%08d"%seq)
         i=base+".verify-intent";p=base+".verified"
         if os.path.exists(i):
             require(exact_json(i)==intent,"reader_intent_mismatch")
-            require(os.path.exists(p),"reader_pending_no_repeat")
+            require(os.path.exists(p) and restore_sink is None,"reader_pending_no_repeat")
             envelope=exact_json(p)
             check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
             return envelope
@@ -415,7 +415,7 @@ class ReaderJournal:
         require(seen==set(range(seq)),"reader_sequence_gap")
         self.plan.budget(total+intent["transport"]["bytes"])
         write_once(i,canonical(intent))
-        envelope=independent_prove(self.plan,intent,reader,self.priv)
+        envelope=independent_prove(self.plan,intent,reader,self.priv,restore_sink=restore_sink)
         check_statement(self.plan,intent,verify_signature(self.plan,envelope,self.pub))
         write_once(p,canonical(envelope))
         return envelope

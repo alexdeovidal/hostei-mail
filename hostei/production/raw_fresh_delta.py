@@ -138,7 +138,7 @@ def classify_current(c,folder,state,name,st,uid):
     else:kind="validation_only_identity_drift"
     return {"classification":kind,"historical_rowid":old[0] if old else None,"row":current,"uid":uid}
 
-def folder_chunks(root,folder,expected_pin,c,cutoff_ns,health,deadline,hint_only=False):
+def folder_chunks(root,folder,expected_pin,c,cutoff_ns,health,deadline,hint_only=False,first_wave=False):
     """One live iterator per folder. Yields bounded metadata receipts in order.
     If process dies or directory changes, previous receipts remain PARTIAL;
     never claim resumable seek by directory ordinal. No body is opened.
@@ -150,7 +150,7 @@ def folder_chunks(root,folder,expected_pin,c,cutoff_ns,health,deadline,hint_only
             n=open_dir(fd,p);os.close(fd);fd=n
         check(health,deadline);before=folder_pin(fd);need(before==expected_pin,"folder_pin")
         vv,nn,uids,upin=read_uidmap(fd,health,deadline)
-        seen=set();names=0;rows=[];chunknames=0
+        seen=set();names=0;rows=[];chunknames=0;stats_count=0
         for state in ("new","cur"):
             sfd=open_dir(fd,state)
             try:
@@ -165,16 +165,24 @@ def folder_chunks(root,folder,expected_pin,c,cutoff_ns,health,deadline,hint_only
                         hint=re.match(r"^(\d{9,12})\.",name)
                         take=(not hint_only or (hint is not None and int(hint.group(1))*1000000000>=cutoff_ns-DAY))
                         if take:
+                            if first_wave and stats_count>=MAX_CANDIDATES:
+                                check(health,deadline);need(folder_pin(fd)==before,"folder_drift")
+                                yield {"status":"FOLDER_BOUNDED_PARTIAL","folder":folder,"uidvalidity":vv,"uidnext_lower_bound":nn,"names":chunknames,"stats":stats_count,"selected":rows,"hint_only":hint_only,"global_complete":False}
+                                return
+                            stats_count+=1
                             st=os.stat(name,dir_fd=sfd,follow_symlinks=False)
                             need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_dev==os.fstat(fd).st_dev,"message_metadata_type")
                             if st.st_mtime_ns>=cutoff_ns:
                                 rows.append(classify_current(c,folder,state,name,st,uids.get(os.fsencode(key))))
                         if chunknames>=MAX_NAMES or len(rows)>=MAX_CANDIDATES:
                             check(health,deadline);need(folder_pin(fd)==before,"folder_drift")
+                            if first_wave:
+                                yield {"status":"FOLDER_BOUNDED_PARTIAL","folder":folder,"uidvalidity":vv,"uidnext_lower_bound":nn,"names":chunknames,"stats":stats_count,"selected":rows,"hint_only":hint_only,"global_complete":False}
+                                return
                             yield {"status":"PARTIAL","folder":folder,"uidvalidity":vv,"uidnext_lower_bound":nn,"names":chunknames,"selected":rows,"hint_only":hint_only,"global_complete":False}
                             rows=[];chunknames=0
             finally:os.close(sfd)
         check(health,deadline);need(folder_pin(fd)==before and meta_stat(fd,"dovecot-uidlist",True,"file")==upin,"folder_closure_drift")
         yield {"status":"FOLDER_HINT_PARTIAL" if hint_only else "FOLDER_STABLE_METADATA_COMPLETE","folder":folder,"uidvalidity":vv,
-               "uidnext_lower_bound":nn,"names":chunknames,"selected":rows,"total_names":names,"hint_only":hint_only,"global_complete":False}
+               "uidnext_lower_bound":nn,"names":chunknames,"stats":stats_count,"selected":rows,"total_names":names,"hint_only":hint_only,"global_complete":False}
     finally:os.close(fd)

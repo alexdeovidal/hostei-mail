@@ -95,6 +95,7 @@ class ProofServer(http.server.HTTPServer):
         require(time.time()<self.plan.p["deadline"],"expired")
     def get_request(self):
         sock,peer=self.socket.accept()
+        secure=None
         try:
             self.alive()
             require(peer[0]==self.source,"source_ip")
@@ -106,7 +107,8 @@ class ProofServer(http.server.HTTPServer):
             return secure,peer
         except Exception:
             self.denied+=1
-            sock.close()
+            if secure is not None:secure.close()
+            else:sock.close()
             raise OSError("denied")
     def handle_error(self,*args):
         # Never emit address, request line, headers or exception trace.
@@ -153,7 +155,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             i=json.loads(body.decode("ascii"))
             require(canonical(i)==body,"request_canonical")
             exact_intent(self.server.plan,i)
-            if self.path==STATUS_PATH:
+            if self.path==STATUS_PATH or self.server.journal.has_attempt(i):
                 # No B2 client instantiation, auth, list or GET on status path.
                 proof=self.server.journal.lookup_only(i)
             else:

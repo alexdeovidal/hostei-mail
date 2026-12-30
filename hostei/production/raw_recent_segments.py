@@ -9,6 +9,7 @@ import os
 import sqlite3
 import stat
 import time
+import re
 
 MAX_ROWS=8192
 MAX_OUTPUT=4*1024*1024
@@ -130,6 +131,7 @@ class Chain:
         fields={"schema","plan_sha256","start","end","records","bytes","payload_sha256","ciphertext_sha256","previous_sha256","receipt_sha256"}
         need(set(r)==fields and r["schema"]==1 and r["plan_sha256"]==sha(self.plan) and r["start"]==self.next and
              r["end"]==min(r["start"]+self.plan["chunk"]-1,self.plan["last"]) and 0<=r["records"]<=self.plan["chunk"] and r["bytes"]>=0,"receipt_scope")
+        need(all(isinstance(r[k],str) and re.fullmatch(r"[0-9a-f]{64}",r[k]) for k in ("plan_sha256","payload_sha256","ciphertext_sha256","previous_sha256","receipt_sha256")),"receipt_digest")
         need(r["previous_sha256"]==(self.entries[-1]["receipt_sha256"] if self.entries else "0"*64),"receipt_chain")
         need(r["receipt_sha256"]==sha({k:v for k,v in r.items() if k!="receipt_sha256"}),"receipt_sha")
         self.entries.append(r);self.next=r["end"]+1
@@ -137,11 +139,12 @@ class Chain:
         need(seg["plan_sha256"]==sha(self.plan) and seg["start"]==self.next and seg["end"]==min(self.next+self.plan["chunk"]-1,self.plan["last"]),"segment_replay")
         raw=canonical(seg);need(len(raw)<=MAX_OUTPUT,"selection_cap")
         # Source authenticated segment payload; controller validates selected identities again.
+        ids=[x.get("id") for x in seg["selected"]]
+        need(ids==sorted(set(ids)),"selected_order")
         for x in seg["selected"]:
             need(set(x)=={"id","bytes","rowSha256","row"} and seg["start"]<=x["id"]<=seg["end"] and
-                 x["rowSha256"]==row_digest(x["row"]) and x["bytes"]==x["row"][4],"selected_digest")
+                 x["rowSha256"]==row_digest(x["row"]) and x["bytes"]==x["row"][4] and 0<x["bytes"]<=V4_CAP,"selected_digest")
         ciphertext_sha=encrypt_persist(seg["start"],raw)
-        import re
         need(isinstance(ciphertext_sha,str) and re.fullmatch(r"[0-9a-f]{64}",ciphertext_sha),"ciphertext_receipt")
         r={"schema":1,"plan_sha256":sha(self.plan),"start":seg["start"],"end":seg["end"],
            "records":seg["records"],"bytes":seg["bytes"],"payload_sha256":hashlib.sha256(raw).hexdigest(),

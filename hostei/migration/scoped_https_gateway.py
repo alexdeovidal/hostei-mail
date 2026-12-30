@@ -41,6 +41,7 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         self.slots=threading.BoundedSemaphore(4)
         self.envelope_mutex=threading.Lock()
         self.envelopes={}
+        self.uid_proof_busy=set();self.uid_proof=None
         self.envelope_budget=4+MAX_MANIFEST+MAX_TOTAL
         self.health=None
         self.storage=None
@@ -54,6 +55,10 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         if os.getenv('HOSTEI_WINDOW_HEALTH')=='true':
             check(os.getenv('HOSTEI_MEMORY_GUARD')=='true')
             self.health=WindowHealth(config['work_until'],config['expires']);self.health.start()
+        if 'HOSTEI_NATIVE_UID_PROOF' in os.environ:
+            check(os.environ['HOSTEI_NATIVE_UID_PROOF']=='true' and self.health is not None)
+            from uid_proof_gateway_lab import production_service
+            self.uid_proof=production_service(config,lambda:time.time()<config['drain_until'] and not self.health.status()['stop'])
     def storage_reserve(self,count):
         if self.storage is None:return None
         from autonomous_storage_guard import ScanRequired,WindowStopped
@@ -94,7 +99,7 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         super().server_close()
     def reserve_envelope(self,aid,length):
         with self.envelope_mutex:
-            check(aid not in self.envelopes and len(self.envelopes)<2)
+            check(aid not in self.envelopes and aid not in self.uid_proof_busy and len(self.envelopes)<2)
             check(sum(self.envelopes.values())+length<=self.envelope_budget)
             if self.health is not None:self.health.admit()
             admit_envelope(length)
@@ -156,6 +161,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif self.command=="POST":
                 check(not url.query and len(self.headers.get_all("Content-Length",[]))==1 and self.headers["Content-Length"].isdigit())
                 length=int(self.headers["Content-Length"]);typ=self.headers.get("Content-Type")
+                if path=="/uid-proof":
+                    from uid_proof_gateway_lab import MAX_REQUEST
+                    check(self.server.uid_proof is not None and typ=="application/json" and 0<length<=MAX_REQUEST and time.time()<cfg["drain_until"])
+                    client=LocalJmap(cfg,auths[0])
+                    with self.server.envelope_mutex:
+                        check(client.aid not in self.server.envelopes and client.aid not in self.server.uid_proof_busy)
+                        self.server.uid_proof_busy.add(client.aid)
+                    try:
+                        body=self.rfile.read(length);check(len(body)==length)
+                        try:proof=self.server.uid_proof.handle(client,body)
+                        except Exception:raise ValueError("uid proof rejected")
+                        response=json.dumps(proof,separators=(",",":")).encode();check(len(response)<=MAX_REQUEST)
+                        self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(response)));self.end_headers();self.wfile.write(response);return
+                    finally:
+                        with self.server.envelope_mutex:self.server.uid_proof_busy.remove(client.aid)
                 if path=="/migration/envelope":
                     check(time.time()<cfg["work_until"] and typ=="application/vnd.hostei.mail-envelope" and 4<length<=4+MAX_MANIFEST+MAX_TOTAL)
                     client=LocalJmap(cfg,auths[0])

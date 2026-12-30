@@ -49,7 +49,7 @@ def raid():
 
 class Guard:
     def __init__(self,units,deadline):
-        require(isinstance(units,list) and len(set(units))==2 and all(re.fullmatch(r"(?:gazeta|grupoexata|exata)-[a-z0-9.-]+\.service",x) for x in units),"writer_unit_scope")
+        require(isinstance(units,list) and len(set(units))==2 and all(re.fullmatch(r"(?:hostei-)?(?:gazeta|grupoexata|exata)-[a-z0-9.-]+\.service",x) for x in units),"writer_unit_scope")
         self.units=units;self.deadline=deadline;self.last=0
     def _states(self):
         states=[]

@@ -15,9 +15,9 @@ jobs:
       - name: Exact V4 source lane and gateway allowlist synthetic regression
         run: |
           cd hostei/migration
-          python3 -m py_compile native_baseline_lab.py native_root_lane_lab.py window_job.py test_native_baseline_lab.py
-          python3 -B -m unittest -v test_native_baseline_lab
+          python3 -m py_compile native_baseline_lab.py native_root_lane_lab.py window_job.py test_native_baseline_lab.py target_uid_readback_lab.py test_target_uid_readback_lab.py
+          python3 -B -m unittest -v test_native_baseline_lab test_target_uid_readback_lab
       - name: Isolated Python 3.6 syntax and execution
         run: |
           docker pull python:3.6.15-slim-buster
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -v "$GITHUB_WORKSPACE:/lab:ro" -w /lab/hostei/migration python:3.6.15-slim-buster python -B -m unittest -v test_native_baseline_lab
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -v "$GITHUB_WORKSPACE:/lab:ro" -w /lab/hostei/migration python:3.6.15-slim-buster python -B -m unittest -v test_native_baseline_lab test_target_uid_readback_lab

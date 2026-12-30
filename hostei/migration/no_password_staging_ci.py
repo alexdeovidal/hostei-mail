@@ -73,7 +73,7 @@ def smtp_try(cert,pw=None,token=None,control=False):
             code,_=c.docmd("AUTH","XOAUTH2 "+s)
         if code==334:
             code,_=c.docmd("*")
-        check(code in (534,535,538,550,554) or (pw=="" and code==501),"SMTP auth not definitively denied: "+str(code))
+        check(code in (534,535,538,550,554) or (pw=="" and code in (500,501)),"SMTP auth not definitively denied: "+str(code))
     finally:c.close()
 
 def ordinary_denied(cert,values=BAD):

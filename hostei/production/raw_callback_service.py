@@ -13,13 +13,13 @@ import subprocess
 import sys
 import time
 from raw_b2_transport import B2, Deadline, Scope, Hold, require, HEX
-from raw_shard_journal import Plan, ReaderJournal, exact_json, read_private, digest
+from raw_shard_journal import Plan, ReaderJournal, exact_json, read_private, digest, private_dir
 from raw_proof_callback import ProofServer,tls_context
 
 FIELDS={"schema","listen_ip","source_ip","port","bucket","bucket_id","prefix","plan","plan_sha256",
         "server_cert","server_key","client_cert","server_der_pin","client_der_pin",
         "reader_cms","reader_recipient_cert","reader_recipient_key",
-        "signing_pub","signing_key","reader_journal","armed_marker","rollback_timer","deadline"}
+        "signing_pub","signing_key","reader_journal","closure_directory","armed_marker","rollback_timer","deadline"}
 
 
 def file(path):
@@ -40,6 +40,8 @@ def load(path,pin):
     for k in ("plan","server_cert","server_key","client_cert","reader_cms","reader_recipient_cert","reader_recipient_key","signing_pub","signing_key"):
         file(c[k])
     require(c["reader_recipient_key"]!=c["signing_key"] and c["server_key"] not in (c["reader_recipient_key"],c["signing_key"]),"private_key_separation")
+    private_dir(c["closure_directory"])
+    require(os.path.isabs(c["closure_directory"]) and os.path.realpath(c["closure_directory"])==c["closure_directory"],"closure_directory")
     plan_value=exact_json(c["plan"])
     scope=Scope(c["bucket"],c["bucket_id"],c["prefix"],c["deadline"],plan_value["retention_ms"])
     plan=Plan(plan_value,c["plan_sha256"],scope)
@@ -84,7 +86,7 @@ def main():
         def factory():
             validate_arm(c,a.sha256)
             return B2(creds,"reader",plan.scope,Deadline(600,c["deadline"]))
-        srv=ProofServer((c["listen_ip"],c["port"]),c["source_ip"],plan,ctx,c["client_der_pin"],j,factory)
+        srv=ProofServer((c["listen_ip"],c["port"]),c["source_ip"],plan,ctx,c["client_der_pin"],j,factory,c["closure_directory"])
         print("CALLBACK_RUNNING",flush=True)
         try:srv.serve_bounded()
         finally:srv.server_close();j.close()

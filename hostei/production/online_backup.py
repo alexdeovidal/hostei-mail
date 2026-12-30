@@ -19,7 +19,7 @@ import time
 import uuid
 
 MOTOR_ID="sha256:00e545de8dc8a518a3985a3f4b2217ebfef74e2778de5e6c0a29aadb44ea1aae"
-WEB_ID="sha256:5494c2f1266c4a3ca07612f9dbc0ff3e2e043c534598e24581c6e05ddbb3a81c"
+WEB_ID="sha256:eb2aea6e671888691f9f9f342cd1b82f66ccb67e75c6730c55c2bbb0e34be860"
 SAFE=re.compile(r"[A-Za-z0-9._-]+")
 HEX=re.compile(r"[a-f0-9]{64}")
 STAMP=re.compile(r"backup-\d{8}T\d{6}Z(?:-\d+)?")

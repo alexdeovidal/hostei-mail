@@ -26,8 +26,9 @@ def put(path,b):
     with os.fdopen(fd,"wb") as f:f.write(b);f.flush();os.fsync(f.fileno())
 def decrypt(path,pin,cert,priv,aid,boxes):
     cipher=read_private(path,MAX_CIPHER);check(sha(cipher)==pin,"archive pin")
-    # Fixed bounded ciphertext; no unauthenticated plaintext reaches importer.
-    # Temporary key/cert only in test; actual recovery custody is separate.
+    # Fixed bounded ciphertext with independently authenticated pin. GCM
+    # additionally authenticates ciphertext itself; CBC does not. Never permit
+    # an untrusted sender to supply the pin. Temporary fixture key only.
     r=subprocess.run(["openssl","cms","-decrypt","-binary","-inform","DER","-recip",str(cert),"-inkey",str(priv)],input=cipher,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30)
     check(r.returncode==0 and 0<len(r.stdout)<=MAX_CLEAR,"archive authentication")
     o=json.loads(r.stdout);check(canonical(o)==r.stdout and set(o)=={"schema","targetAccount","records"} and o["schema"]==1 and o["targetAccount"]==aid,"archive scope")
@@ -122,7 +123,18 @@ def main():
             fail(lambda:decrypt(badpath,pin,recip,priv,a.aid,boxes))
             fail(lambda:decrypt(badpath,sha(enc[:-1]+bytes([enc[-1]^1])),recip,priv,a.aid,boxes))
             fail(lambda:decrypt(path,pin,recip,priv,b.aid,boxes))
-            rows=decrypt(path,pin,recip,priv,a.aid,boxes);db=journal(p/"journal.sqlite");imp=LocalImporter(db,a.aid,boxes,imap,deadline)
+            rows=decrypt(path,pin,recip,priv,a.aid,boxes)
+            # Exact legacy source runtime emits CBC DER via stdin in isolated
+            # container; no source plaintext or private key on disk. This CBC
+            # compatibility case is safe only with independent exact SHA pin.
+            legacy=subprocess.run(["docker","run","--rm","-i","--network","none","--read-only","--tmpfs","/tmp:rw,nosuid,nodev,size=16m","-v",str(recip)+":/recipient.crt:ro","hbox-local-cbc-legacy","openssl","cms","-encrypt","-binary","-aes256","-outform","DER","/recipient.crt"],input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=True).stdout
+            lp=p/"legacy.der";put(lp,legacy);lpin=sha(legacy)
+            check(decrypt(lp,lpin,recip,priv,a.aid,boxes)==rows,"legacy CBC pinned exact payload")
+            tampered=p/"legacy-tampered.der";put(tampered,legacy[:-1]+bytes([legacy[-1]^1]))
+            fail(lambda:decrypt(tampered,lpin,recip,priv,a.aid,boxes))
+            # Feed actual legacy ciphertext into target-local importer.
+            rows=decrypt(lp,lpin,recip,priv,a.aid,boxes)
+            db=journal(p/"journal.sqlite");imp=LocalImporter(db,a.aid,boxes,imap,deadline)
             check(imp.apply(*rows[0])=="VERIFIED" and imp.apply(*rows[1])=="VERIFIED","duplicates preserved")
             check(imp.apply(*rows[0])=="SKIP_VERIFIED","verified replay")
             fail(lambda:imp.apply(*rows[2],interrupt="after_ack_journal"))
@@ -140,7 +152,7 @@ def main():
         check(get.get("list")==[] and get.get("notFound")==[kid],"independent revoke proof")
         fail(lambda:connect(client,cfg))
         check(docker("inspect","hostei-migration-dest","--format","{{.Id}}")==motor,"motor unchanged")
-        print("PASS local-only exact hardened IMAP: encrypted CMS GCM archive/pin/tamper, 4 messages exact multiplicity, 3 verified UID receipts, 1 lost ACK validation-only, replay denied, native key scope/revoke, no ingress",flush=True)
+        print("PASS local-only exact hardened IMAP: CMS GCM and legacy CBC independently pinned archive/tamper, 4 messages exact multiplicity, 3 verified UID receipts, 1 lost ACK validation-only, replay denied, native key scope/revoke, no ingress",flush=True)
     finally:
         if imap is not None:
             try:imap.logout()

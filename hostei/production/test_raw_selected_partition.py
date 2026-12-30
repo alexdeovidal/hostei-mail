@@ -12,7 +12,7 @@ import raw_mail_backup_lab as m
 from raw_b2_transport import B2,Scope,Hold
 from raw_shard_journal import Plan,Journal,ReaderJournal,canonical,digest,independent_closure
 from raw_selected_partition import snapshot_selected,export_selected
-from raw_dovecot_uid import parse,uid_entries
+from raw_dovecot_uid import parse,uid_entries,prepare
 from raw_delta_plan import plan_delta,partitions,partial_manifest
 from raw_callback_rollback import matching_rules,validate
 from test_raw_b2_transport import Store,Gate
@@ -46,6 +46,14 @@ class SourceUID(unittest.TestCase):
             with self.assertRaises(Hold):parse(broken,[b"older,S=20"])
         with self.assertRaises(Hold):parse(raw,[b"unassigned"])
         with self.assertRaises(Hold):parse(raw,[b"older,S=20",b"older,S=20:2,S"])
+    def test_prepare_with_exact_metadata(self):
+        with tempfile.TemporaryDirectory() as p:
+            os.chmod(p,0o700);root=mkdir(p,"mail");cur=mkdir(root,"cur");mkdir(root,"new");mkdir(root,"tmp")
+            path=os.path.join(cur,"sample:2,S");write(path,b"fixture")
+            write(os.path.join(root,"dovecot-uidlist"),b"3 V77 N100\n9 :sample:2,F\n")
+            st=os.stat(path)
+            cov=prepare(root,os.path.join(p,"selected.db"),b"",[{"path":b"cur/sample:2,S","device":st.st_dev,"inode":st.st_ino,"bytes":st.st_size,"mtime_ns":st.st_mtime_ns}])
+            self.assertEqual(cov["messages"],1);self.assertEqual(cov["files"],2);self.assertEqual(cov["uidvalidity"],77)
     def test_real_file_metadata_only(self):
         with tempfile.TemporaryDirectory() as p:
             os.chmod(p,0o700)

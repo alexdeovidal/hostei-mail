@@ -25,8 +25,8 @@ jobs:
       - name: Qualified legacy CentOS 7 sandbox (no production install)
         run: |
           set -euo pipefail
-          docker pull docker.io/library/centos:7
-          docker image inspect docker.io/library/centos:7 --format '{{json .RepoDigests}}'
+          docker pull docker.io/library/centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
+          docker image inspect docker.io/library/centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4 --format '{{json .RepoDigests}}'
           cat > "$RUNNER_TEMP/legacy-test.sh" <<'SH'
           set -euo pipefail
           cat > /etc/yum.repos.d/hostei-ci-vault.repo <<'EOF'
@@ -51,4 +51,4 @@ jobs:
           rpm -q python3 openssl openssl-libs
           python3 -B /work/hostei/migration/raw_mail_backup_ci.py
           SH
-          docker run --rm -e GITHUB_ACTIONS=true -v "$GITHUB_WORKSPACE:/work:ro" -v "$RUNNER_TEMP/legacy-test.sh:/legacy-test.sh:ro" docker.io/library/centos:7 bash /legacy-test.sh
+          docker run --rm -e GITHUB_ACTIONS=true -v "$GITHUB_WORKSPACE:/work:ro" -v "$RUNNER_TEMP/legacy-test.sh:/legacy-test.sh:ro" docker.io/library/centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4 bash /legacy-test.sh

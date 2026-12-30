@@ -110,7 +110,7 @@ fd=os.open(p['result'],os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
 with os.fdopen(fd,'w') as f:json.dump({'keys_revoked':True,'gateway_absent':absent,'port_closed':closed,'rules_removed':netgone,'motor_unchanged':motor},f);f.flush();os.fsync(f.fileno())
 """%str(pathlib.Path(__file__).resolve().parent))
             script.chmod(0o600)
-            subprocess.run(["systemd-run","--unit="+unit,"--on-active="+str(cfg["expires"]-int(time.time()))+"s","/usr/bin/python3",str(script),info],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            subprocess.run(["systemd-run","--property=Type=oneshot","--unit="+unit,"--on-active="+str(cfg["expires"]-int(time.time()))+"s","/usr/bin/python3",str(script),info],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             check(subprocess.run(["systemctl","is-active","--quiet",unit+".timer"]).returncode==0,"fixture independent timer")
             # Actual outsider peer: TLS handshake from another internal IP must fail.
             outsider="import socket,ssl; s=socket.create_connection(('"+gate+"',8443),3); c=ssl.create_default_context(cafile='/cert'); c.wrap_socket(s,server_hostname='mail.example.org')"
@@ -139,11 +139,13 @@ with os.fdopen(fd,'w') as f:json.dump({'keys_revoked':True,'gateway_absent':abse
                         print("SYNTHETIC_CLEANUP_ERRORS", "\n".join(x for x in log.splitlines() if "Error:" in x or "Rejected:" in x or "Denied:" in x),flush=True)
                         raise RuntimeError("fixture independent cleanup failed")
                     out=json.loads((w/"rollback-result.json").read_bytes())
+                    print("SYNTHETIC_CLEANUP_PROOF",json.dumps(out,sort_keys=True),flush=True)
                     check(all(out.values()),"independent cleanup")
                     with sqlite3.connect(str(staged)) as s:
                         verified=s.execute("SELECT count(*) FROM receipts WHERE state='verified'").fetchone()[0]
                         pending=s.execute("SELECT count(*) FROM receipts WHERE state!='verified'").fetchone()[0]
                     write(w/"completion.json",canonical({"window":win,**out,"verified":verified,"pending":pending,"manifest_hash":manifest_hash}))
+                    print("SYNTHETIC_CLEANUP_LEDGER",verified,pending,flush=True)
                 return original_read(path,*args)
             # Source service readiness is synthetic only; actual proc memory,
             # CPU, load/swap sampled by original sampler. No fake target proof.

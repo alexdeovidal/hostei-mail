@@ -76,17 +76,33 @@ def exact_intent(plan,i):
     return i
 
 
+def closure_sink(directory):
+    """Only one immutable encrypted metadata file, never shard bodies."""
+    from raw_shard_journal import private_dir
+    private_dir(directory)
+    require(os.path.isabs(directory) and os.path.realpath(directory)==directory,"closure_directory")
+    path=os.path.join(directory,"closure.hmeta")
+    fd=os.open(path,os.O_EXCL|os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        dfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+        return os.fdopen(fd,"wb")
+    except Exception:
+        os.close(fd);raise
+
+
 class ProofServer(http.server.HTTPServer):
     """Single in-flight request; no reverse proxy or arbitrary command execution.
     Process must be launched in its own systemd unit with independent rollback
     timer limiting lifetime/port/firewall and credentials to exact job scope.
     """
     allow_reuse_address=False
-    def __init__(self,address,source_ip,plan,ctx,client_pin,journal,reader_factory):
+    def __init__(self,address,source_ip,plan,ctx,client_pin,journal,reader_factory,closure_directory=None):
         require(type(address[1]) is int and 0<=address[1]<=65535,"listen_port")
         self.source=str(ipaddress.IPv4Address(source_ip))
         self.plan=plan;self.ctx=ctx;self.pin=client_pin
-        self.journal=journal;self.reader_factory=reader_factory
+        self.journal=journal;self.reader_factory=reader_factory;self.closure_directory=closure_directory
         self.accepted=0;self.denied=0
         self.timeout=1
         super().__init__(address,Handler)
@@ -162,7 +178,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # Reader factory is custodian-owned and can create only reader permissions.
                 reader=self.server.reader_factory()
                 require(reader.role=="reader","reader_only")
-                proof=self.server.journal.prove_once(i,reader)
+                if i["kind"]=="closure" and self.server.closure_directory is not None:
+                    with closure_sink(self.server.closure_directory) as sink:
+                        proof=self.server.journal.prove_once(i,reader,restore_sink=sink)
+                else:
+                    proof=self.server.journal.prove_once(i,reader)
             self.server.alive()
             answer={"status":"VERIFIED","proof":proof};status=200
         except Exception:

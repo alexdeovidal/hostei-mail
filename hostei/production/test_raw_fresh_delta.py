@@ -40,6 +40,17 @@ class Fresh(unittest.TestCase):
         self.assertEqual(hints[-1]["status"],"FOLDER_HINT_PARTIAL")
         self.assertEqual(hints[-1]["selected"],[])
     finally:c.close()
+ def test_first_wave_stat_cap(self):
+    for i in range(80):
+        p=os.path.join(self.account,"new",str(int(self.now/1000000000))+".wave"+str(i))
+        with open(p,"wb") as w:w.write(b"synthetic")
+    r=self.inv();pin=next(x["pin"] for x in r["folders"] if x["folder"]=="one");c=db_open(self.db)
+    try:
+        out=list(folder_chunks(self.root,"one",pin,c,self.cut,lambda:True,time.monotonic()+30,hint_only=True,first_wave=True))
+        self.assertEqual(len(out),1);self.assertEqual(out[0]["status"],"FOLDER_BOUNDED_PARTIAL")
+        self.assertEqual(out[0]["stats"],64);self.assertLessEqual(out[0]["names"],8192)
+        self.assertFalse(out[0]["global_complete"]);self.assertEqual(len(out[0]["selected"]),64)
+    finally:c.close()
  def test_guard_and_folder_drift(self):
     r=self.inv();pin=next(x["pin"] for x in r["folders"] if x["folder"]=="one");c=db_open(self.db)
     try:

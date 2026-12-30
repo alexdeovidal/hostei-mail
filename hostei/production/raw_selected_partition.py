@@ -66,7 +66,7 @@ def snapshot_selected(root,index,folder,entries,metadata=()):
             r=by[e["path"]]
             require((r[2],r[3],r[4],r[5])==(e["device"],e["inode"],e["bytes"],e["mtime_ns"]),"selected_file_drift")
         meta_bytes=sum(by[p][4] for p in metadata)
-        require(meta_bytes<=16*MIB,"metadata_bytes")
+        require(meta_bytes<=16*m.MIB,"metadata_bytes")
         with db:
             db.executemany("INSERT INTO inventory VALUES(?,?,?,?,?,?,?,?,?,?,?)",rows)
             sid,n=m.digest_rows(db.execute(m.TABLE+" ORDER BY path"))

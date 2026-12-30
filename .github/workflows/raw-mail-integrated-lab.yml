@@ -1,0 +1,29 @@
+name: Raw mail integrated independent backup fixture
+on:
+  push:
+    branches: [hostei-raw-mail-backup-plan]
+    paths:
+      - hostei/production/raw_shard_journal.py
+      - hostei/production/raw_b2_transport.py
+      - hostei/production/test_raw_mail_integration.py
+      - hostei/migration/raw_mail_backup_lab.py
+      - .github/workflows/raw-mail-integrated-lab.yml
+permissions:
+  contents: read
+jobs:
+  modern:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: No-network fixture using exact pinned packer
+        run: |
+          python3 - <<'PY'
+          import ast,pathlib
+          for name in ('hostei/production/raw_shard_journal.py','hostei/production/raw_b2_transport.py','hostei/production/test_raw_mail_integration.py','hostei/migration/raw_mail_backup_lab.py'):
+              ast.parse(pathlib.Path(name).read_text(),feature_version=(3,6))
+          PY
+          cd hostei/production
+          python3 -m unittest -v test_raw_b2_transport test_raw_mail_integration

@@ -160,6 +160,31 @@ def packer_receipt(plan, box):
     return box
 
 
+def closure_receipt(plan, meta, transport, ready):
+    require(set(meta)=={"schema","snapshot","plain_bytes","stored_bytes","sha256","name","manifest_sha256"} and
+            meta["schema"]==1 and meta["snapshot"]==plan.p["snapshot"] and
+            meta["name"]=="closure.hmeta" and meta["manifest_sha256"]==ready["manifest_sha256"] and
+            meta["plain_bytes"]==ready["manifest_bytes"] and
+            meta["stored_bytes"]==transport["bytes"] and meta["sha256"]==transport["sha256"] and
+            type(meta["plain_bytes"]) is int and 0<meta["plain_bytes"]<=4*1024*1024,
+            "closure_receipt")
+    return meta
+
+def verify_coverage(plan, coverage, packers):
+    h=hashlib.sha256()
+    for r in packers:h.update(canonical(r)+b"\n")
+    require(set(coverage)=={"schema","snapshot","records","files","logical_file_bytes","plain_bytes","stored_bytes","shards","receipts_sha256","source_unchanged"} and
+            coverage["schema"]==1 and coverage["source_unchanged"] is True and
+            coverage["snapshot"]==plan.p["snapshot"] and
+            coverage["records"]==plan.p["expected_records"] and
+            coverage["files"]==plan.p["expected_files"] and
+            coverage["logical_file_bytes"]==plan.p["expected_file_bytes"] and
+            coverage["shards"]==len(packers) and
+            coverage["records"]==sum(r["records"] for r in packers) and
+            coverage["plain_bytes"]==sum(r["plain_bytes"] for r in packers) and
+            coverage["stored_bytes"]==sum(r["stored_bytes"] for r in packers) and
+            coverage["receipts_sha256"]==h.hexdigest(),"coverage")
+
 def transport_receipt(plan, stored_bytes, sha256, sha1):
     row={"key":plan.scope.object_key(sha256),"sha256":sha256,"sha1":sha1,"bytes":stored_bytes}
     return plan.scope.receipt(row)
@@ -236,8 +261,8 @@ class Journal:
                 require(p["sequence"]==seq and p["sha256"]==i["transport"]["sha256"] and
                         p["stored_bytes"]==i["transport"]["bytes"],"intent_packer")
             else:
-                require(seq==len(items)-1 and i["packer"] is None and os.path.exists(os.path.join(self.path,"closure-ready.json")),
-                        "closure_order")
+                require(seq==len(items)-1 and os.path.exists(os.path.join(self.path,"closure-ready.json")),"closure_order")
+                closure_receipt(self.plan,i["packer"],i["transport"],exact_json(os.path.join(self.path,"closure-ready.json")))
             if "ack" in rec:
                 require(set(rec["ack"])=={"version_id"} and isinstance(rec["ack"]["version_id"],str),"ack_format")
             if "proof" in rec:
@@ -262,8 +287,8 @@ class Journal:
             require(packer["sequence"]==seq and packer["stored_bytes"]==transport["bytes"] and
                     packer["sha256"]==transport["sha256"],"packer_transport")
         else:
-            require(kind=="closure" and packer is None and
-                    os.path.exists(os.path.join(self.path,"closure-ready.json")),"closure_not_ready")
+            require(kind=="closure" and os.path.exists(os.path.join(self.path,"closure-ready.json")),"closure_not_ready")
+            closure_receipt(self.plan,packer,transport,exact_json(os.path.join(self.path,"closure-ready.json")))
         self.plan.budget(sum(x["intent"]["transport"]["bytes"] for x in rows.values())+transport["bytes"])
         # O_EXCL intent is durable BEFORE PUT. Returning intent allows ONE immediate call only.
         intent={"schema":1,"plan":self.plan.id,"sequence":seq,"kind":kind,
@@ -293,17 +318,12 @@ class Journal:
                 "incomplete")
         # Must be called only after packer SOURCE-CLOSURE function has re-inventoried
         # exact unchanged source and compared deterministic planned receipts.
-        require(set(coverage)=={"snapshot","records","files","logical_file_bytes","shards"} and
-                coverage["snapshot"]==self.plan.p["snapshot"] and
-                coverage["records"]==self.plan.p["expected_records"] and
-                coverage["files"]==self.plan.p["expected_files"] and
-                coverage["logical_file_bytes"]==self.plan.p["expected_file_bytes"] and
-                coverage["shards"]==len(rows) and
-                coverage["records"]==sum(x["intent"]["packer"]["records"] for x in rows.values()),"coverage")
+        verify_coverage(self.plan,coverage,[rows[i]["intent"]["packer"] for i in sorted(rows)])
         manifest={"schema":1,"plan":self.plan.id,"coverage":coverage,
                   "shards":[{"intent":rows[i]["intent"],"proof":rows[i]["proof"]} for i in sorted(rows)]}
         # Store only digest/size of plaintext manifest. Caller encrypts manifest
         # in memory with separately pinned metadata custody cert before PUT.
+        require(len(canonical(manifest))<=4*1024*1024,"closure_manifest_cap")
         write_once(os.path.join(self.path,"closure-ready.json"),canonical({"manifest_sha256":digest(manifest),"manifest_bytes":len(canonical(manifest))}))
         return manifest
     def status(self):
@@ -330,9 +350,8 @@ def independent_closure(plan, intents_and_proofs, reader, pubkey, decrypted_mani
     require(decrypted_manifest["schema"]==1 and decrypted_manifest["plan"]==plan.id and
             decrypted_manifest["shards"]==intents_and_proofs[:-1],"manifest_binding")
     coverage=decrypted_manifest["coverage"]
-    require(coverage["snapshot"]==plan.p["snapshot"] and coverage["records"]==plan.p["expected_records"] and
-            coverage["files"]==plan.p["expected_files"] and coverage["logical_file_bytes"]==plan.p["expected_file_bytes"] and
-            coverage["shards"]==len(intents_and_proofs)-1 and coverage["records"]==sum(x["intent"]["packer"]["records"] for x in intents_and_proofs[:-1]),"manifest_coverage")
+    verify_coverage(plan,coverage,[x["intent"]["packer"] for x in intents_and_proofs[:-1]])
+    require(digest(decrypted_manifest)==intents_and_proofs[-1]["intent"]["packer"]["manifest_sha256"],"closure_manifest_digest")
     expected={}
     for entry in intents_and_proofs:
         i=entry["intent"]

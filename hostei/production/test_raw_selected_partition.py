@@ -28,6 +28,24 @@ def e(uid,k,n=20,flags=(),state="cur",sha="f"*64):
     return {"uid":uid,"maildir_key":b64(k),"flags":sorted(flags),"bytes":n,"mtime_ns":10,
             "device":1,"inode":uid or 999,"payload_sha256":sha,"state":state}
 
+class SourceWriterSeal(unittest.TestCase):
+    def test_oaep_legacy_seal_and_scope(self):
+        import zlib
+        from raw_source_service import writer_credentials
+        with tempfile.TemporaryDirectory() as p:
+            os.chmod(p,0o700)
+            key=os.path.join(p,"recipient.key");pub=os.path.join(p,"recipient.pub");sealed=os.path.join(p,"access.oaep");raw=os.path.join(p,"fixture")
+            run("genrsa","-out",key,"3072");os.chmod(key,0o600)
+            run("rsa","-in",key,"-pubout","-out",pub);os.chmod(pub,0o600)
+            expiry=int(time.time())+600
+            c={"bucket":"synthetic-safe-bucket","bucket_id":"a"*24,"prefix":"raw/"+"b"*32+"/"+"c"*32+"/","deadline":expiry,"writer_key":key,"writer_oaep":sealed}
+            v={k:c[k] for k in ("bucket","bucket_id","prefix")}
+            v.update(role="writer",capabilities=["listFiles","writeFiles"],expirationTimestamp=(expiry+60)*1000,key_id="synthetic",application_key="fixture")
+            write(raw,zlib.compress(canonical(v)))
+            run("pkeyutl","-encrypt","-pubin","-inkey",pub,"-in",raw,"-out",sealed,"-pkeyopt","rsa_padding_mode:oaep","-pkeyopt","rsa_oaep_md:sha256","-pkeyopt","rsa_mgf1_md:sha256")
+            self.assertEqual(writer_credentials(c)["application_key"],"fixture")
+            with self.assertRaises(Hold):writer_credentials(dict(c,bucket="wrong-bucket"))
+
 class SourceHealth(unittest.TestCase):
     def test_writer_overlap_and_pressure(self):
         from raw_source_health import classify

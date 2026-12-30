@@ -114,6 +114,14 @@ jobs:
           "$cli" apply --file "$RUNNER_TEMP/hostei-migration-bootstrap-plan.ndjson" --quiet
           docker restart hostei-migration-dest
           wait_http
+      - name: Build exact legacy CBC producer
+        run: |
+          cat > "$RUNNER_TEMP/Dockerfile.local-cbc" <<'DOCKER'
+          FROM docker.io/library/centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
+          RUN printf '%s\n' '[hostei-vault-base]' 'name=CentOS 7.9.2009 archival' 'baseurl=https://vault.centos.org/7.9.2009/os/x86_64/' 'enabled=1' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7' 'sslverify=1' '[hostei-vault-updates]' 'name=CentOS 7.9.2009 updates archival' 'baseurl=https://vault.centos.org/7.9.2009/updates/x86_64/' 'enabled=1' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7' 'sslverify=1' > /etc/yum.repos.d/hostei-ci-vault.repo && yum -y --disablerepo='*' --enablerepo=hostei-vault-base,hostei-vault-updates install openssl && rpm -q openssl openssl-libs | tee /tmp/versions && grep -Fx 'openssl-1.0.2k-26.el7_9.x86_64' /tmp/versions && grep -Fx 'openssl-libs-1.0.2k-26.el7_9.x86_64' /tmp/versions
+          DOCKER
+          docker build -f "$RUNNER_TEMP/Dockerfile.local-cbc" -t hbox-local-cbc-legacy "$RUNNER_TEMP"
+          docker run --rm --network none hbox-local-cbc-legacy openssl version
       - name: Local-only exact hardened archive fixture
         run: |
           set -euo pipefail

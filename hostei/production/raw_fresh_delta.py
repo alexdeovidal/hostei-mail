@@ -7,6 +7,7 @@ from raw_recent_segments import need,Hold,COLS
 from raw_dovecot_uid import base,number,U32
 
 MAX_FOLDERS=512
+MAX_ROOT_ENTRIES=1024
 MAX_NAMES=8192
 MAX_CANDIDATES=64
 META_CAP=16*1024*1024
@@ -55,7 +56,9 @@ def inventory(root,whitelist,cutoff_ns,baseline,health,deadline):
                 # Python3.6 compatibility: /proc/self/fd refers to already-open
                 # directory handle, no arbitrary symlink traversal.
                 with os.scandir("/proc/self/fd/"+str(a)) as entries:
-                    for e in entries:
+                    for j,e in enumerate(entries,1):
+                        need(j<=MAX_ROOT_ENTRIES,"account_root_entry_cap")
+                        if j%32==0:check(health,deadline)
                         n=component(e.name)
                         if not n.startswith("."):continue
                         s=os.stat(n,dir_fd=a,follow_symlinks=False)
@@ -82,19 +85,25 @@ def inventory(root,whitelist,cutoff_ns,baseline,health,deadline):
         return {"status":"PARTIAL","folders":out,"missing_accounts":missing,"missing_historical_folders_validation_only":missing_folders,"global_complete":False}
     finally:os.close(fd)
 
-def read_uidmap(fd):
+def read_uidmap(fd,health,deadline):
     pin=meta_stat(fd,"dovecot-uidlist",True,"file");need(0<pin[2]<=META_CAP,"uidlist_cap")
     f=os.open("dovecot-uidlist",os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd)
     with os.fdopen(f,"rb") as stream:
         need(statpin(os.fstat(stream.fileno()))==pin,"uidlist_race")
-        raw=stream.read(META_CAP+1)
-        need(len(raw)==pin[2] and statpin(os.fstat(stream.fileno()))==pin,"uidlist_drift")
+        pieces=[];remaining=pin[2]
+        while remaining>0:
+            check(health,deadline)
+            b=stream.read(min(1024*1024,remaining));need(bool(b),"uidlist_truncated")
+            pieces.append(b);remaining-=len(b)
+        raw=b"".join(pieces)
+        need(len(raw)==pin[2] and not stream.read(1) and statpin(os.fstat(stream.fileno()))==pin,"uidlist_drift")
     need(meta_stat(fd,"dovecot-uidlist",True,"file")==pin and raw.endswith(b"\n"),"uidlist_pin")
     h,body=raw.split(b"\n",1);fields=h.split(b" ");need(fields[0]==b"3","uidlist_version")
     v=[x[1:] for x in fields[1:] if x.startswith(b"V")];n=[x[1:] for x in fields[1:] if x.startswith(b"N")]
     need(len(v)==len(n)==1,"uidlist_header")
     vv,nn=number(v[0]),number(n[0]);prior=0;mapping={}
-    for line in body.splitlines():
+    for i,line in enumerate(body.splitlines(),1):
+        if i%1024==0:check(health,deadline)
         a,sep,name=line.partition(b" :");need(sep and name and b"\x00" not in line,"uidlist_row")
         uid=number(a.split(b" ",1)[0]);need(prior<uid<U32,"uid_order");prior=uid
         k=base(name);need(k not in mapping,"duplicate_uid_base");mapping[k]=uid
@@ -140,7 +149,7 @@ def folder_chunks(root,folder,expected_pin,c,cutoff_ns,health,deadline,hint_only
         for p in parts:
             n=open_dir(fd,p);os.close(fd);fd=n
         check(health,deadline);before=folder_pin(fd);need(before==expected_pin,"folder_pin")
-        vv,nn,uids,upin=read_uidmap(fd)
+        vv,nn,uids,upin=read_uidmap(fd,health,deadline)
         seen=set();names=0;rows=[];chunknames=0
         for state in ("new","cur"):
             sfd=open_dir(fd,state)

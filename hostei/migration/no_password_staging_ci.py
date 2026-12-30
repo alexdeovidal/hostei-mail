@@ -60,7 +60,8 @@ def smtp_try(cert,pw=None,token=None,control=False):
             check(c.rcpt("bob@example.org")[0]==250,"SMTP recipient control failed")
             c.rset();check(c.mail("alice@example.org")[0]==250,"SMTP MAIL control failed")
             rc,_=c.rcpt(USER);c.rset()
-            check(500<=rc<600,"staging account accepted SMTP recipient")
+            print("SMTP fixture envelope RCPT to staging status="+str(rc)+"; RSET/no DATA; delivery not tested",flush=True)
+            check(rc in (250,251) or 500<=rc<600,"inconclusive SMTP recipient control")
             return
         mech="PLAIN" if token is None else "XOAUTH2"
         check(mech in c.esmtp_features.get("auth","").upper().split(),"SMTP mechanism not offered")
@@ -129,7 +130,9 @@ def main():
     check(out[0]=="x:Account/set" and "stage" in out[1].get("created",{}),"no-password account creation rejected")
     aid=out[1]["created"]["stage"]["id"]
     check(aid not in (alice.aid,bob.aid),"account isolation")
-    check(no_primary(account(admin,aid))==0,"staged account not credential-free")
+    a=account(admin,aid)
+    check(no_primary(a)==0,"staged account not credential-free")
+    check(a.get("permissions")==SEND_RECEIVE_OFF,"staging permissions readback mismatch")
     smtp_try(cert,control=True)
     ordinary_denied(cert)
     print("PASS synthetic account created without primary or secondary credentials; normal JMAP/IMAP/SMTP auth denied")

@@ -132,7 +132,12 @@ with os.fdopen(fd,'w') as f:json.dump({'keys_revoked':True,'gateway_absent':abse
             original_sample=original_module.read_linux_sample
             def cleanup_read(path,*args):
                 if path==completion_path and not os.path.exists(path):
-                    subprocess.run(["systemctl","start",unit+".service"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    rc=subprocess.run(["systemctl","start",unit+".service"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    if rc.returncode:
+                        print("SYNTHETIC_CLEANUP_SERVICE",subprocess.check_output(["systemctl","show",unit+".service","-p","Result","-p","ExecMainStatus"],text=True).strip(),flush=True)
+                        log=subprocess.run(["journalctl","-u",unit+".service","--no-pager","-n","20"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout
+                        print("SYNTHETIC_CLEANUP_ERRORS", "\n".join(x for x in log.splitlines() if "Error:" in x or "Rejected:" in x or "Denied:" in x),flush=True)
+                        raise RuntimeError("fixture independent cleanup failed")
                     out=json.loads((w/"rollback-result.json").read_bytes())
                     check(all(out.values()),"independent cleanup")
                     with sqlite3.connect(str(staged)) as s:
@@ -144,6 +149,7 @@ with os.fdopen(fd,'w') as f:json.dump({'keys_revoked':True,'gateway_absent':abse
             # CPU, load/swap sampled by original sampler. No fake target proof.
             with patch.object(original_module,"read_linux_sample",lambda:original_sample(service=lambda n:n in ("postfix","dovecot"))),patch.object(launcher,"private_read",side_effect=cleanup_read):
                 result=launch(config,ap,mf,nap,nap_sha)
+            print("SYNTHETIC_FULL_LAUNCH_RESULT",json.dumps(result,sort_keys=True),flush=True)
             check(result["status"]=="WINDOW_LIMIT" and result["verified"]==2 and result["counts"]==[1,1] and result["bytes"]==total and result["errors"]==0,"full launch outcome")
             check(private_digest(str(original)).hex()==original_sha and private_digest(str(idx)).hex()==index_sha,"original changed")
             check(all(len(x.call("Email/query",{})["ids"])==2 for x in (a,b)),"native+imported multiplicity")

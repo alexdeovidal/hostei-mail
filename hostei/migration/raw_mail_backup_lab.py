@@ -494,3 +494,66 @@ def restore_shards(folder,receipts,index_id,cert_pin,private_key,destination,led
         return {"snapshot":actual,"records":n,"verified":True}
     finally:
         ledger.close();os.close(fd);syncdir(os.path.dirname(destination))
+
+
+META_MAGIC=b"HMAIL-META-ETM-1\n"
+MAX_META=4*MIB
+
+def seal_manifest_bytes(payload,folder,index_id,cert,pin,data_cert_pin):
+    """RAM-only manifest plaintext (<=4MiB), distinct recovery certificate.
+    Returns ciphertext receipt to be independently version/SHA pinned and signed
+    by the authorized transport closure, never a plaintext manifest file.
+    """
+    check(isinstance(payload,bytes) and 0<len(payload)<=MAX_META,"manifest_size")
+    check(hex64(index_id) and hex64(pin) and hex64(data_cert_pin) and pin!=data_cert_pin,"metadata_recipient_separation")
+    private_dir(folder);name="closure.hmeta"
+    final=os.path.join(folder,name);partial=final+".partial";k=os.urandom(32)
+    with keyfile(cert,pin) as cfd:
+        header=canon({"schema":1,"algorithm":ALG,"purpose":"closure-manifest","recipient_sha256":pin,"data_recipient_sha256":data_cert_pin,"snapshot":index_id,"plain_bytes":len(payload),"wrapped_mac":b64(wrap(cfd,k))})
+        check(len(header)<=MAX_HEADER,"manifest_header")
+        fd=os.open(partial,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"w+b",buffering=0) as f:
+            exact_write(f,META_MAGIC+struct.pack(">I",len(header))+header)
+            cmd=["/usr/bin/openssl","cms","-encrypt","-binary","-stream","-outform","DER","-aes256","-recip","/proc/self/fd/"+str(cfd)]+CMSOAEP
+            res=subprocess.run(cmd,input=payload,stdout=f,stderr=subprocess.DEVNULL,pass_fds=(cfd,),timeout=60)
+            check(res.returncode==0,"manifest_cms_encrypt")
+            n=os.fstat(f.fileno()).st_size;check(len(header)<n<=MAX_META+MIB-32,"manifest_cipher_size")
+            tag=mac_range(f,n,k);f.seek(0,os.SEEK_END);exact_write(f,tag);os.fsync(f.fileno())
+            size=n+32;digest=sha_file(f,size)
+    os.link(partial,final);os.unlink(partial);syncdir(folder)
+    return {"schema":1,"snapshot":index_id,"plain_bytes":len(payload),"stored_bytes":size,"sha256":digest,"name":name}
+
+def open_manifest_bytes(folder,r,index_id,cert_pin,data_cert_pin,private_key):
+    """Return verified manifest bytes in memory on separate recovery custody.
+    The receipt and snapshot must originate from independently trusted signed
+    source/transport evidence. Full replacement by a public-key holder cannot
+    be prevented by public-key encryption or EtM alone.
+    """
+    check(type(r) is dict and set(r)=={"schema","snapshot","plain_bytes","stored_bytes","sha256","name"},"manifest_receipt")
+    check(type(r["schema"]) is int and r["schema"]==1 and r["snapshot"]==index_id and r["name"]=="closure.hmeta" and hex64(r["sha256"]),"manifest_identity")
+    check(hex64(index_id) and hex64(cert_pin) and hex64(data_cert_pin) and cert_pin!=data_cert_pin,"metadata_recipient_separation")
+    check(type(r["plain_bytes"]) is int and 0<r["plain_bytes"]<=MAX_META and type(r["stored_bytes"]) is int and 32<r["stored_bytes"]<=MAX_META+MIB,"manifest_receipt_bounds")
+    private_dir(folder);fd=os.open(os.path.join(folder,r["name"]),OPEN_FILE)
+    with os.fdopen(fd,"rb",buffering=0) as f:
+        before=os.fstat(f.fileno())
+        check(stat.S_ISREG(before.st_mode) and before.st_nlink==1 and before.st_size==r["stored_bytes"],"manifest_stored_size")
+        check(sha_file(f,before.st_size)==r["sha256"],"manifest_sha")
+        f.seek(0);check(exact_read(f,len(META_MAGIC))==META_MAGIC,"manifest_magic")
+        n=struct.unpack(">I",exact_read(f,4))[0];check(0<n<=MAX_HEADER,"manifest_header_size")
+        b=exact_read(f,n)
+        try:d=json.loads(b.decode("ascii"))
+        except Exception:raise Stop("manifest_header_json")
+        check(type(d) is dict and canon(d)==b and set(d)=={"schema","algorithm","purpose","recipient_sha256","data_recipient_sha256","snapshot","plain_bytes","wrapped_mac"},"manifest_header_fields")
+        check(d["schema"]==1 and d["algorithm"]==ALG and d["purpose"]=="closure-manifest" and d["recipient_sha256"]==cert_pin and d["data_recipient_sha256"]==data_cert_pin and d["snapshot"]==index_id and d["plain_bytes"]==r["plain_bytes"],"manifest_header_identity")
+        offset=f.tell();tail=before.st_size-32;check(offset<tail,"manifest_cipher_bounds")
+        with keyfile(private_key,private=True) as pfd:
+            k=unwrap(pfd,unb64(d["wrapped_mac"]));expected=mac_range(f,tail,k);f.seek(tail)
+            check(hmac.compare_digest(expected,exact_read(f,32)) and file_sig(os.fstat(f.fileno()))==file_sig(before),"manifest_hmac")
+            # Small bounded metadata payload; second pass HMAC verified before
+            # subprocess decrypts. Avoid writing any plaintext staging file.
+            f.seek(0);all_data=f.read(tail)
+            check(len(all_data)==tail and hmac.compare_digest(hmac.new(k,all_data,hashlib.sha256).digest(),expected),"manifest_cipher_changed")
+            cmd=["/usr/bin/openssl","cms","-decrypt","-binary","-inform","DER","-inkey","/proc/self/fd/"+str(pfd)]
+            res=subprocess.run(cmd,input=all_data[offset:],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,pass_fds=(pfd,),timeout=60)
+            check(res.returncode==0 and len(res.stdout)==r["plain_bytes"] and file_sig(os.fstat(f.fileno()))==file_sig(before),"manifest_decrypt")
+            return res.stdout

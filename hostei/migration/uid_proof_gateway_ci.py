@@ -21,11 +21,11 @@ def main():
         perms=("authenticate","imapAuthenticate","imapCapability","imapAppend","imapList","imapExamine","imapFetch","jmapMailboxGet","jmapEmailGet","jmapEmailQuery")
         for c in (a,b):
             kid,secret=create(admin,c.aid,GATE+"/32",1200,perms);keys.append((c.aid,kid,secret))
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             p=pathlib.Path(tmp);p.chmod(0o755)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=mail.example.org","-addext","subjectAltName=DNS:mail.example.org,IP:"+GATE,"-keyout",str(p/"tls.key"),"-out",str(p/"tls.crt")],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (p/"tls.key").chmod(0o644)
-            now=int(time.time());cfg={"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[a.aid,b.aid],"expires":now+600,"work_until":now+300,"drain_until":now+480,"protocol_version":2,"append_workers":2,"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{a.aid:"alice@example.org",b.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}
+            now=int(time.time());cfg={"source_ip":SOURCE,"backend_ip":BACKEND,"backend_port":8080,"backend_host":"mail.example.org","host_header":"mail.example.org:8443","accounts":[a.aid,b.aid],"expires":now+600,"work_until":now+300,"drain_until":now+480,"protocol_version":2,"append_workers":4,"rate_budget":1500,"port":8443,"imap_host":"mail.example.org","imap_port":993,"account_usernames":{a.aid:"alice@example.org",b.aid:"bob@example.org"},"imap_leaf_sha256":hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(os.environ["FIXTURE_CERT"]).read_text())).hexdigest()}
             (p/"config.json").write_text(json.dumps(cfg));(p/"imap-ca.pem").write_bytes(pathlib.Path(os.environ["FIXTURE_CERT"]).read_bytes())
             ledger=p/"ledger";ledger.mkdir();db=sqlite3.connect(str(ledger/"receipts.sqlite"));schema(db);db.commit();db.close()
             subprocess.run(["sudo","chown","-R","2000:2000",str(ledger)],check=True);subprocess.run(["sudo","chmod","700",str(ledger)],check=True);subprocess.run(["sudo","chmod","600",str(ledger/"receipts.sqlite")],check=True)
@@ -35,11 +35,14 @@ def main():
             files=["scoped_https_gateway.py","envelope_receiver.py","local_imap_append.py","gateway_memory.py","window_health.py","uid_proof_gateway_lab.py","target_uid_readback_lab.py","native_baseline_lab.py","receipt_v2.py","indexed_jmap_runner.py","source_stream_contract.py"]
             mounts=[]
             for f in files:mounts.extend(["-v",str(pathlib.Path(__file__).with_name(f).resolve())+(":/gateway.py:ro" if f=="scoped_https_gateway.py" else ":/"+f+":ro")])
-            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(ledger)+":/run/migration-ledger:rw","-v",str(policy)+":/run/migration-native-proof:ro","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_NATIVE_UID_PROOF=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS=2","-e","HOSTEI_FIXTURE_MULTIAPPEND=false","-e","HOSTEI_FIXTURE_UIDREADBACK=true",*mounts,"python:3.12-slim","python","-B","/gateway.py")
+            docker("run","-d","--name","hostei-fixture-gateway","--network",NETWORK,"--ip",GATE,"--user","2000:2000","--cap-drop","ALL","--security-opt","no-new-privileges","--read-only","-v",str(p)+":/run/migration:ro","-v",str(ledger)+":/run/migration-ledger:rw","-v",str(policy)+":/run/migration-native-proof:ro","--memory","256m","--memory-swap","256m","--cpus","1.5","--pids-limit","64","-e","HOSTEI_MEMORY_GUARD=true","-e","HOSTEI_WINDOW_HEALTH=true","-e","HOSTEI_NATIVE_UID_PROOF=true","-e","HOSTEI_SYNTHETIC_FIXTURE=true","-e","HOSTEI_FIXTURE_WORKERS=4","-e","HOSTEI_FIXTURE_MULTIAPPEND=false","-e","HOSTEI_FIXTURE_UIDREADBACK=true",*mounts,"python:3.12-slim","python","-B","/gateway.py")
             for _ in range(30):
                 try:c=GatewayClient(keys[0][2],p/"tls.crt",a.aid);break
                 except Exception:
-                    check(docker("inspect","hostei-fixture-gateway","--format","{{.State.Running}}")=="true","gateway startup");time.sleep(.5)
+                    if docker("inspect","hostei-fixture-gateway","--format","{{.State.Running}}")!="true":
+                        print(docker("logs","hostei-fixture-gateway"),flush=True)
+                        raise RuntimeError("gateway startup")
+                    time.sleep(.5)
             else:raise RuntimeError("gateway startup timeout")
             scope={"windowId":win,"targetAccount":a.aid,"nativeSpecSha256":"1"*64,"priorReceiptIdsSha256":prior_pin(a.aid,[]),"expiresAt":cfg["drain_until"]}
             cb=TLSReadback(c,scope);check(cb([])["verified"]==0,"empty preflight proof")

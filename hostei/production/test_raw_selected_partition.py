@@ -132,12 +132,14 @@ class Selected(unittest.TestCase):
 class SourceRunner(unittest.TestCase):
     def test_runner_recovers_callback_ack_without_resend(self):
         from raw_source_pilot import Pilot
+        from raw_independent_partial import close_partial
+        from raw_proof_callback import closure_sink
         with tempfile.TemporaryDirectory() as p:
             os.chmod(p,0o700);root=mkdir(p,"source");cur=mkdir(root,"cur");mkdir(root,"new");mkdir(root,"tmp")
             path=os.path.join(cur,"one:2,S");write(path,b"Subject: fixture\r\n\r\nSynthetic\r\n")
             st=os.stat(path);idx=os.path.join(p,"index.sqlite")
             cv=snapshot_selected(root,idx,b"",[{"path":b"cur/one:2,S","uid":1,"uidvalidity":7,"device":st.st_dev,"inode":st.st_ino,"bytes":st.st_size,"mtime_ns":st.st_mtime_ns}])
-            spool=mkdir(p,"spool");sj=mkdir(p,"sj");rj=mkdir(p,"rj")
+            spool=mkdir(p,"spool");sj=mkdir(p,"sj");rj=mkdir(p,"rj");closure_dir=mkdir(p,"closure");outdir=mkdir(p,"evidence")
             dk,dc,dp=cert(p,"data");mk,mc,mp=cert(p,"meta")
             sk=os.path.join(p,"sign.key");sp=os.path.join(p,"sign.pub")
             run("genrsa","-out",sk,"3072");os.chmod(sk,0o600);run("rsa","-in",sk,"-pubout","-out",sp);os.chmod(sp,0o600)
@@ -154,7 +156,10 @@ class SourceRunner(unittest.TestCase):
                 statuses=0
                 def request_once(self,i):
                     self.requests+=1
-                    proof=reader.prove_once(i,client("reader"))
+                    if i["kind"]=="closure":
+                        with closure_sink(closure_dir) as out:
+                            proof=reader.prove_once(i,client("reader"),restore_sink=out)
+                    else:proof=reader.prove_once(i,client("reader"))
                     if self.requests==1:raise Hold("callback_transport_uncertain")
                     return proof
                 def reconcile_status_once(self,i):
@@ -172,6 +177,13 @@ class SourceRunner(unittest.TestCase):
             self.assertEqual(again.run()["proofs"],2)
             self.assertEqual(store.puts,2)
             j.close();reader.close()
+            evidence=close_partial(plan,client("reader"),rj,closure_dir,sp,mp,dp,mk,outdir)
+            self.assertEqual(evidence["versions"],2)
+            self.assertEqual(evidence["status"],"PARTIAL")
+            self.assertFalse(evidence["global_complete"])
+            self.assertEqual(close_partial(plan,client("reader"),rj,closure_dir,sp,mp,dp,mk,outdir),evidence)
+            with open(os.path.join(closure_dir,"closure.hmeta"),"ab") as f:f.write(b"corrupt")
+            with self.assertRaises(Exception):close_partial(plan,client("reader"),rj,closure_dir,sp,mp,dp,mk,outdir)
 
 class Rollback(unittest.TestCase):
     def test_exact_scope_and_no_untagged_rule(self):

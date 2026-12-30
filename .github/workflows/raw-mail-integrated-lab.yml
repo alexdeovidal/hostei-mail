@@ -27,3 +27,20 @@ jobs:
           PY
           cd hostei/production
           python3 -m unittest -v test_raw_b2_transport test_raw_mail_integration
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build pinned legacy isolated test runtime
+        run: |
+          cat > "$RUNNER_TEMP/Dockerfile.raw-legacy" <<'DOCKER'
+          FROM docker.io/library/centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
+          RUN printf '%s\n' '[hostei-vault-base]' 'name=CentOS 7.9.2009 archival' 'baseurl=https://vault.centos.org/7.9.2009/os/x86_64/' 'enabled=1' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7' 'sslverify=1' '[hostei-vault-updates]' 'name=CentOS 7.9.2009 updates archival' 'baseurl=https://vault.centos.org/7.9.2009/updates/x86_64/' 'enabled=1' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7' 'sslverify=1' > /etc/yum.repos.d/hostei-ci-vault.repo && yum -y --disablerepo='*' --enablerepo=hostei-vault-base,hostei-vault-updates install python3 openssl && rpm -q python3 openssl openssl-libs | tee /tmp/versions && grep -Fx 'python3-3.6.8-21.el7_9.x86_64' /tmp/versions && grep -Fx 'openssl-1.0.2k-26.el7_9.x86_64' /tmp/versions && grep -Fx 'openssl-libs-1.0.2k-26.el7_9.x86_64' /tmp/versions
+          DOCKER
+          docker build -f "$RUNNER_TEMP/Dockerfile.raw-legacy" -t hbox-raw-legacy-fixture "$RUNNER_TEMP"
+      - name: Test with network denied
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$GITHUB_WORKSPACE:/work:ro" -w /work/hostei/production hbox-raw-legacy-fixture bash -c 'set -eu; python3 --version; openssl version; python3 -B -m unittest -v test_raw_b2_transport test_raw_mail_integration'

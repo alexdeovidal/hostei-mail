@@ -298,12 +298,15 @@ class B2:
             raise Hold("upload_ambiguous")
         return self._match(ack, r)
 
-    def prove(self, receipt, ack_version=None):
+    def prove(self, receipt, ack_version=None, restore_sink=None):
         """Reader-only, exactly one version. No upload or repair operation.
         Return metadata proof only after full streamed independent SHA check.
         """
         require(self.role == "reader", "reader_role")
         r = self.scope.receipt(receipt)
+        if restore_sink is not None:
+            st=os.fstat(restore_sink.fileno())
+            require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and st.st_size==0 and restore_sink.tell()==0,'restore_sink')
         rows = self.versions(r["key"], cap=2)
         require(len(rows) == 1, "missing_or_ambiguous")
         version = self._match(rows[0], r, retention=True)
@@ -329,9 +332,13 @@ class B2:
                 self.gate.pace(len(b))
                 sha.update(b)
                 sha1.update(b)
+                if restore_sink is not None: require(restore_sink.write(b)==len(b),'restore_sink_write')
         require((n, sha.hexdigest(), sha1.hexdigest()) == (r["bytes"], r["sha256"], r["sha1"]),
                 "readback_hash")
         final = self.versions(r["key"], cap=2)
         require(len(final) == 1 and self._match(final[0], r, retention=True) == version,
                 "version_changed")
+        if restore_sink is not None:
+            restore_sink.flush();os.fsync(restore_sink.fileno())
+            require(os.fstat(restore_sink.fileno()).st_size==r["bytes"],"restore_sink_size")
         return dict(r, version_id=version, retention_ms=final[0]["fileRetention"]["value"]["retainUntilTimestamp"])

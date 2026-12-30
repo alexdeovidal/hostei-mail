@@ -85,7 +85,7 @@ class Plan:
           "deadline","retention_ms","first_cap","total_cap","prior_protected_bytes",
           "prior_egress_bytes","reserve_micro","signing_public_sha256","baseline"}
     def __init__(self, value, input_id, scope):
-        require(isinstance(value,dict) and set(value)==self.keys and value["schema"]==1 and
+        require(isinstance(value,dict) and set(value) in (self.keys,self.keys|{"mode"}) and value["schema"]==1 and
                 digest(value)==input_id, "plan_pin")
         require(HEX.fullmatch(value["snapshot"]) and HEX.fullmatch(value["signing_public_sha256"]),
                 "plan_identity")
@@ -106,6 +106,8 @@ class Plan:
             scope.receipt(b["receipt"])
             require(isinstance(b["version_id"],str) and re.fullmatch(r"[A-Za-z0-9_-]{1,300}",b["version_id"]) and
                     type(b["retention_ms"]) is int and b["retention_ms"]>=scope.retention_ms,"baseline_proof")
+        require(value.get("mode","full_snapshot_fixture") in ("full_snapshot_fixture","partial_partition"),"plan_mode")
+        self.mode=value.get("mode","full_snapshot_fixture")
         self.p=value; self.id=input_id; self.scope=scope
         self.baseline_bytes=sum(b["receipt"]["bytes"] for b in value["baseline"])
         self.budget(0)
@@ -191,6 +193,14 @@ def verify_coverage(plan, coverage, packers):
             coverage["plain_bytes"]==sum(r["plain_bytes"] for r in packers) and
             coverage["stored_bytes"]==sum(r["stored_bytes"] for r in packers) and
             coverage["receipts_sha256"]==h.hexdigest(),"coverage")
+
+def verify_partial(plan,coverage,packers):
+    require(set(coverage)=={"status","global_complete","post_read_changed_files","post_read_changed_dirs","snapshot","records","stored_bytes"} and
+            coverage["status"]=="PARTIAL" and coverage["global_complete"] is False and
+            coverage["snapshot"]==plan.p["snapshot"] and coverage["records"]==plan.p["expected_records"] and
+            coverage["records"]==sum(r["records"] for r in packers) and
+            coverage["stored_bytes"]==sum(r["stored_bytes"] for r in packers) and
+            all(type(coverage[k]) is int and coverage[k]>=0 for k in ("post_read_changed_files","post_read_changed_dirs")),"partial_coverage")
 
 def transport_receipt(plan, stored_bytes, sha256, sha1):
     row={"key":plan.scope.object_key(sha256),"sha256":sha256,"sha1":sha1,"bytes":stored_bytes}
@@ -353,6 +363,7 @@ class Journal:
         self._rows[seq]["proof"]=envelope
         return v
     def closure_ready(self,coverage):
+        require(self.plan.mode=="full_snapshot_fixture","partial_requires_partial_marker")
         rows=self.records()
         require(bool(rows) and all("proof" in x and x["intent"]["kind"]=="shard" for x in rows.values()),
                 "incomplete")
@@ -364,6 +375,20 @@ class Journal:
         # Store only digest/size of plaintext manifest. Caller encrypts manifest
         # in memory with separately pinned metadata custody cert before PUT.
         require(len(canonical(manifest))<=4*1024*1024,"closure_manifest_cap")
+        ready={"manifest_sha256":digest(manifest),"manifest_bytes":len(canonical(manifest))}
+        path=os.path.join(self.path,"closure-ready.json")
+        if os.path.exists(path):require(exact_json(path)==ready,"closure_ready_drift")
+        else:write_once(path,canonical(ready))
+        return manifest
+    def partial_ready(self,coverage):
+        require(self.plan.mode=="partial_partition","partial_plan_required")
+        rows=self.records()
+        require(bool(rows) and all("proof" in x and x["intent"]["kind"]=="shard" for x in rows.values()),"partial_pending")
+        verify_partial(self.plan,coverage,[rows[i]["intent"]["packer"] for i in sorted(rows)])
+        manifest={"schema":1,"status":"PARTIAL","global_complete":False,"plan":self.plan.id,
+                  "coverage":coverage,"baseline":self.plan.p["baseline"],
+                  "shards":[{"intent":rows[i]["intent"],"proof":rows[i]["proof"]} for i in sorted(rows)]}
+        require(len(canonical(manifest))<=4*1024*1024,"manifest_cap")
         ready={"manifest_sha256":digest(manifest),"manifest_bytes":len(canonical(manifest))}
         path=os.path.join(self.path,"closure-ready.json")
         if os.path.exists(path):require(exact_json(path)==ready,"closure_ready_drift")
@@ -393,7 +418,10 @@ def independent_closure(plan, intents_and_proofs, reader, pubkey, decrypted_mani
     require(decrypted_manifest["schema"]==1 and decrypted_manifest["plan"]==plan.id and
             decrypted_manifest["shards"]==intents_and_proofs[:-1] and decrypted_manifest["baseline"]==plan.p["baseline"],"manifest_binding")
     coverage=decrypted_manifest["coverage"]
-    verify_coverage(plan,coverage,[x["intent"]["packer"] for x in intents_and_proofs[:-1]])
+    if plan.mode=="partial_partition":
+        require(decrypted_manifest.get("status")=="PARTIAL" and decrypted_manifest.get("global_complete") is False,"partial_marker")
+        verify_partial(plan,coverage,[x["intent"]["packer"] for x in intents_and_proofs[:-1]])
+    else:verify_coverage(plan,coverage,[x["intent"]["packer"] for x in intents_and_proofs[:-1]])
     require(digest(decrypted_manifest)==intents_and_proofs[-1]["intent"]["packer"]["manifest_sha256"],"closure_manifest_digest")
     expected={b["receipt"]["key"]:({"transport":b["receipt"]},{"version_id":b["version_id"]}) for b in plan.p["baseline"]}
     for entry in intents_and_proofs:
@@ -412,7 +440,7 @@ def independent_closure(plan, intents_and_proofs, reader, pubkey, decrypted_mani
         require(reader._match(row,i["transport"],retention=True)==p["version_id"],"closure_version")
         seen.add(key)
     require(seen==set(expected),"closure_missing")
-    return {"versions":len(seen),"bytes":sum(x[0]["transport"]["bytes"] for x in expected.values())}
+    return {"versions":len(seen),"bytes":sum(x[0]["transport"]["bytes"] for x in expected.values()),"status":"PARTIAL" if plan.mode=="partial_partition" else "VERIFIED_FIXTURE","global_complete":False}
 
 class ReaderJournal:
     """Independent host only. Reserve one full GET per immutable source intent;

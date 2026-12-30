@@ -109,6 +109,50 @@ class Selected(unittest.TestCase):
             with open(path,"ab") as f:f.write(b"changed")
             with self.assertRaises(Hold):snapshot_selected(root,os.path.join(p,"drift.sqlite"),b"",chosen,[b"dovecot-uidlist"])
 
+class SourceRunner(unittest.TestCase):
+    def test_runner_recovers_callback_ack_without_resend(self):
+        from raw_source_pilot import Pilot
+        with tempfile.TemporaryDirectory() as p:
+            os.chmod(p,0o700);root=mkdir(p,"source");cur=mkdir(root,"cur");mkdir(root,"new");mkdir(root,"tmp")
+            path=os.path.join(cur,"one:2,S");write(path,b"Subject: fixture\r\n\r\nSynthetic\r\n")
+            st=os.stat(path);idx=os.path.join(p,"index.sqlite")
+            cv=snapshot_selected(root,idx,b"",[{"path":b"cur/one:2,S","uid":1,"uidvalidity":7,"device":st.st_dev,"inode":st.st_ino,"bytes":st.st_size,"mtime_ns":st.st_mtime_ns}])
+            spool=mkdir(p,"spool");sj=mkdir(p,"sj");rj=mkdir(p,"rj")
+            dk,dc,dp=cert(p,"data");mk,mc,mp=cert(p,"meta")
+            sk=os.path.join(p,"sign.key");sp=os.path.join(p,"sign.pub")
+            run("genrsa","-out",sk,"3072");os.chmod(sk,0o600);run("rsa","-in",sk,"-pubout","-out",sp);os.chmod(sp,0o600)
+            with open(sp,"rb") as f:signpin=hashlib.sha256(f.read()).hexdigest()
+            expiry=int(time.time())+1800
+            scope=Scope("synthetic-safe-bucket","a"*24,"raw/"+"b"*32+"/"+"c"*32+"/",expiry,expiry*1000+30*86400*1000)
+            cfg={"schema":1,"mode":"partial_partition","snapshot":cv["snapshot"],"expected_records":cv["records"],"expected_files":cv["files"],"expected_file_bytes":cv["logical_file_bytes"],"scope_prefix":scope.prefix,"deadline":expiry,"retention_ms":scope.retention_ms,"first_cap":200000000000,"total_cap":400000000000,"prior_protected_bytes":0,"prior_egress_bytes":0,"reserve_micro":100000,"signing_public_sha256":signpin,"baseline":[]}
+            plan=Plan(cfg,digest(cfg),scope);store=Store(scope);gate=Gate()
+            creds={"key_id":"fake","application_key":"fake","expirationTimestamp":expiry*1000+1000}
+            def client(role):store.role=role;return B2(creds,role,scope,gate,opener=store)
+            reader=ReaderJournal(rj,plan,sp,sk);j=Journal(sj,plan,sp,True)
+            class Callback:
+                requests=0
+                statuses=0
+                def request_once(self,i):
+                    self.requests+=1
+                    proof=reader.prove_once(i,client("reader"))
+                    if self.requests==1:raise Hold("callback_transport_uncertain")
+                    return proof
+                def reconcile_status_once(self,i):
+                    self.statuses+=1
+                    return reader.lookup_only(i)
+            cb=Callback()
+            pilot=Pilot(plan,j,lambda:client("writer"),cb,lambda:True,lambda:gate,root,idx,spool,dc,dp,mc,mp)
+            result=pilot.run()
+            self.assertEqual(result["status"],"PARTIAL_UPLOADED_VERIFIED")
+            self.assertFalse(result["global_complete"])
+            self.assertEqual(store.puts,2);self.assertEqual(cb.requests,2);self.assertEqual(cb.statuses,1)
+            # Restart after proof closure never re-encrypts or reuploads.
+            j.close();j=Journal(sj,plan,sp)
+            again=Pilot(plan,j,lambda:client("writer"),cb,lambda:True,lambda:gate,root,idx,spool,dc,dp,mc,mp)
+            self.assertEqual(again.run()["proofs"],2)
+            self.assertEqual(store.puts,2)
+            j.close();reader.close()
+
 class Rollback(unittest.TestCase):
     def test_exact_scope_and_no_untagged_rule(self):
         c={"schema":1,"source_ip":"192.0.2.1","listen_ip":"198.51.100.2","port":2443,

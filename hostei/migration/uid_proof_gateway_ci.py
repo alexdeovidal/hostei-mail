@@ -68,6 +68,8 @@ def main():
             for account,kid,secret in keys:
                 out=method(admin,"x:ApiKey/set",{"accountId":account,"destroy":[kid]});check(kid in out[1].get("destroyed",[]),"key revoke")
             keys=[]
+            docker("rm","-fv","hostei-fixture-gateway")
+            subprocess.run(["sudo","chown","-R",str(os.getuid())+":"+str(os.getgid()),str(ledger),str(policy)],check=True)
     finally:
         for account,kid,secret in keys:
             try:method(admin,"x:ApiKey/set",{"accountId":account,"destroy":[kid]})

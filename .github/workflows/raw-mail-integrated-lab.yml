@@ -8,6 +8,7 @@ on:
       - hostei/production/test_raw_mail_integration.py
       - hostei/production/raw_proof_callback.py
       - hostei/production/test_raw_proof_callback.py
+      - hostei/production/raw_dovecot_uid.py
       - hostei/production/raw_source_pilot.py
       - hostei/production/raw_selected_partition.py
       - hostei/production/raw_delta_plan.py
@@ -30,7 +31,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import ast,pathlib
-          for name in ('hostei/production/raw_shard_journal.py','hostei/production/raw_b2_transport.py','hostei/production/test_raw_mail_integration.py','hostei/production/raw_proof_callback.py','hostei/production/test_raw_proof_callback.py','hostei/production/raw_source_pilot.py','hostei/production/raw_selected_partition.py','hostei/production/raw_delta_plan.py','hostei/production/raw_callback_service.py','hostei/production/raw_callback_rollback.py','hostei/production/test_raw_selected_partition.py','hostei/migration/raw_mail_backup_lab.py'):
+          for name in ('hostei/production/raw_shard_journal.py','hostei/production/raw_b2_transport.py','hostei/production/test_raw_mail_integration.py','hostei/production/raw_proof_callback.py','hostei/production/test_raw_proof_callback.py','hostei/production/raw_dovecot_uid.py','hostei/production/raw_source_pilot.py','hostei/production/raw_selected_partition.py','hostei/production/raw_delta_plan.py','hostei/production/raw_callback_service.py','hostei/production/raw_callback_rollback.py','hostei/production/test_raw_selected_partition.py','hostei/migration/raw_mail_backup_lab.py'):
               ast.parse(pathlib.Path(name).read_text(),feature_version=(3,6))
           PY
           cd hostei/production

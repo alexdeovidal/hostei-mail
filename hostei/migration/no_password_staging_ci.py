@@ -156,6 +156,8 @@ def local_delivery_probe(cert,alice,bob,token,admin):
                         for block in blocks:
                             recipient=str(block.get("Final-Recipient","")).lower()
                             if recipient.split(";")[-1].strip()==USER and str(block.get("Action","")).lower()=="failed" and str(block.get("Status","")).startswith("5."):
+                                reason=str(block.get("Diagnostic-Code","")).lower()
+                                check("not authorized to receive email" in reason or "not authorised to receive email" in reason,"permanent DSN authorization cause not proven")
                                 return True
         return False
     check(submit("bob@example.org","staging-positive-control")==250,"normal local delivery not accepted")
@@ -165,8 +167,8 @@ def local_delivery_probe(cert,alice,bob,token,admin):
         check(not token.call("Email/query",{})["ids"],"disabled receive delivered a message")
         ids=bob.call("Email/query",{})["ids"]
         q=method(admin,"x:QueuedMessage/query",{})
-        check(q[0]=="x:QueuedMessage/query","queue proof unavailable")
-        if len(ids)==1 and not q[1].get("ids") and (500<=code<600 or status_dsn()):
+        check(q[0]=="x:QueuedMessage/query" and isinstance(q[1].get("ids"),list),"queue proof unavailable")
+        if len(ids)==1 and q[1]["ids"]==[] and (500<=code<600 or status_dsn()):
             meta=bob.call("Email/get",{"ids":ids,"properties":["subject"]})["list"]
             check(len(meta)==1 and meta[0]["subject"]=="staging-positive-control","wrong positive control")
             print("PASS exact local SMTP delivery control=1, disabled mailbox=0, queue empty; rejection="+str(code)+" permanent DSN="+str(code==250),flush=True)

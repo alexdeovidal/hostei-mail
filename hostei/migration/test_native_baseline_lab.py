@@ -130,14 +130,27 @@ class TestRootLaneIntegration(unittest.TestCase):
             self.c=c;self.l=lane;self.account=lane["account"];self.cursor=0
             self.src=Source(self.account);self.j=db();self.client=clients[self.account];self.ref=b"x"*32
             self.lock=os.open("/dev/null",os.O_RDONLY)
+            from envelope_receiver import schema as gateway_schema
+            self.client.gateway=sqlite3.connect(":memory:");gateway_schema(self.client.gateway)
+            self.client.gateway.execute("PRAGMA query_only=ON")
         def fake_send(j,source,ids,client,boxes,custom,ref,protocol_version):
             self.assertEqual(protocol_version,2);self.assertEqual(len(ids),1)
             account=source.row(ids[0])[0].split("/")[0]
-            add(j,client,account,"one",2)
+            rid=add(j,client,account,"one",2)
+            row=client.live[rid];ref_id="1"*64
+            meta={"ref":ref_id,**{k:row[k] for k in ("sha256","size","mailboxId","keywords","receivedAt")}}
+            client.gateway.execute("PRAGMA query_only=OFF") # synthetic fixture producer only
+            client.gateway.execute("INSERT INTO envelope VALUES(?,?,?,?,?)",(client.aid,ref_id,canonical(meta).decode("ascii"),rid,"verified"))
+            client.gateway.execute("INSERT INTO imap_receipt VALUES(?,?,?,?,?)",(client.aid,ref_id,"before",row["uidvalidity"],row["uid"]))
+            client.gateway.commit();client.gateway.execute("PRAGMA query_only=ON")
             return 1,8
         def factory(a):
             c=clients[a];s=spec(c)
-            lane=NativeRootLane({"workUntil":time.time()+1000},{"account":a,"accountId":a,"boxes":{a+"/inbox":"inbox",a+"/sent":"sent"},"custom":{}},s,digest(s),c.proof,lambda:True,time.monotonic()+120)
+            from target_uid_readback_lab import attest,prior_pin
+            def target_proof(rows):
+                c.proofs+=1
+                return attest(c.gateway,c.aid,rows,[],prior_pin(c.aid,[]),lambda r:c.live.get(r["receiptId"])==r,lambda:True,time.monotonic()+120)
+            lane=NativeRootLane({"workUntil":time.time()+1000},{"account":a,"accountId":a,"boxes":{a+"/inbox":"inbox",a+"/sent":"sent"},"custom":{}},s,digest(s),target_proof,lambda:True,time.monotonic()+120)
             lanes.append(lane);return lane
         with patch.object(RootLane,"__init__",fake_init),patch("window_root_adapter.send_new",side_effect=fake_send):
             result=run([lambda:factory("a"),lambda:factory("b")],policy={**POLICY,"max_messages":2,"max_bytes":16},cleanup=lambda _:True)

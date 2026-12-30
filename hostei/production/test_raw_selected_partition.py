@@ -44,7 +44,7 @@ class SourceUID(unittest.TestCase):
             write(os.path.join(p,"dovecot-uidlist"),b"3 V77 N100\n9 :sample:2,S\n")
             actual=uid_entries(p,b"",[{"path":b"cur/sample:2,F","device":1,"inode":2,"bytes":8,"mtime_ns":9}])
             self.assertEqual((actual[0]["uidvalidity"],actual[0]["uid"]),(77,9))
-            with self.assertRaises(Hold):
+            with self.assertRaises(m.Stop):
                 uid_entries(p,b"",[{"path":b"../sample","device":1,"inode":2,"bytes":8,"mtime_ns":9}])
 
 class Delta(unittest.TestCase):

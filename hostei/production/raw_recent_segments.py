@@ -13,6 +13,7 @@ import time
 MAX_ROWS=8192
 MAX_OUTPUT=4*1024*1024
 MAX_OBJECT=50*1024*1024
+V4_CAP=30*1024*1024
 COLS=("relative_path","logical_folder","message_key","storage_state","size_bytes","mtime_ns","inode","device")
 
 class Hold(Exception):pass
@@ -39,9 +40,10 @@ def db_open(path):
     c.execute("PRAGMA query_only=ON");c.execute("PRAGMA temp_store=MEMORY")
     return c
 
-def identify(path,c,whitelist,snapshot_cutoff,now_cutoff,chunk=MAX_ROWS):
+def identify(path,c,whitelist,snapshot_cutoff,now_cutoff,chunk=MAX_ROWS,retired=()):
     need(isinstance(whitelist,(list,tuple)) and whitelist and len(whitelist)<=23 and
          len(set(whitelist))==len(whitelist),"whitelist")
+    need(isinstance(retired,(list,tuple)) and len(set(retired))==len(retired) and not set(whitelist).intersection(retired),"retired_scope")
     need(type(chunk) is int and 1<=chunk<=MAX_ROWS,"chunk")
     fields=[r[1] for r in c.execute("PRAGMA table_info(source_index)")]
     need(tuple(fields)==COLS,"schema")
@@ -55,10 +57,10 @@ def identify(path,c,whitelist,snapshot_cutoff,now_cutoff,chunk=MAX_ROWS):
     need(ddl and isinstance(ddl[0],str),"ddl")
     p={"schema":1,"stat":stat_pin(path),"checkpoint_sha256":sha(list(meta[0])),"ddl_sha256":sha(ddl[0]),"first":first[0],"last":last[0],
        "source_count":meta[0][2],"source_bytes":meta[0][3],"snapshot_cutoff":snapshot_cutoff,"now_cutoff":now_cutoff,
-       "whitelist_sha256":sha(sorted(whitelist)),"chunk":chunk}
+       "whitelist_sha256":sha(sorted(whitelist)),"retired_sha256":sha(sorted(retired)),"chunk":chunk}
     return p
 
-def segment(path,plan,whitelist,start,health,deadline):
+def segment(path,plan,whitelist,start,health,deadline,retired=()):
     """No DB lock/writes, no unbounded cursor. A guard failure returns no result.
     A new segment must be scheduled only after controller verifies prior chain.
     """
@@ -66,10 +68,10 @@ def segment(path,plan,whitelist,start,health,deadline):
     stop=min(start+plan["chunk"]-1,plan["last"])
     need(time.monotonic()<deadline and health() is True,"initial_health")
     need(stat_pin(path)==plan["stat"],"index_drift")
-    wl=set(whitelist);need(sha(sorted(wl))==plan["whitelist_sha256"],"whitelist_drift")
+    wl=set(whitelist);ret=set(retired);need(sha(sorted(wl))==plan["whitelist_sha256"] and sha(sorted(ret))==plan["retired_sha256"],"whitelist_drift")
     c=db_open(path)
     try:
-        need(identify(path,c,whitelist,plan["snapshot_cutoff"],plan["now_cutoff"],plan["chunk"])==plan,"plan_drift")
+        need(identify(path,c,whitelist,plan["snapshot_cutoff"],plan["now_cutoff"],plan["chunk"],retired)==plan,"plan_drift")
         sql="SELECT rowid,"+",".join(COLS)+" FROM source_index WHERE rowid>=? AND rowid<=?"
         qp=c.execute("EXPLAIN QUERY PLAN "+sql,(start,stop)).fetchall()
         need(any("INTEGER PRIMARY KEY" in r[-1].upper() for r in qp) and not any("TEMP" in r[-1].upper() for r in qp),"pk_range")
@@ -77,7 +79,7 @@ def segment(path,plan,whitelist,start,health,deadline):
             try:return 0 if time.monotonic()<deadline and health() is True else 1
             except Exception:return 1
         c.set_progress_handler(progress,10000)
-        selected=[];summary={k:[0,0,0,0] for k in ("snapshot_24h","snapshot_7d","current_24h","current_7d")}
+        selected=[];deferred_v4=0;summary={k:[0,0,0,0] for k in ("snapshot_24h","snapshot_7d","current_24h","current_7d")}
         windows={"snapshot_24h":(plan["snapshot_cutoff"]-86400,plan["snapshot_cutoff"]),
                  "snapshot_7d":(plan["snapshot_cutoff"]-604800,plan["snapshot_cutoff"]),
                  "current_24h":(plan["now_cutoff"]-86400,plan["now_cutoff"]),
@@ -96,7 +98,7 @@ def segment(path,plan,whitelist,start,health,deadline):
                 count+=1;total+=size;need(count<=MAX_ROWS,"chunk_size")
                 acct=parts[0]
                 if acct not in wl:
-                    if acct in ("teste","xml"):retired+=1
+                    if acct in ret:retired+=1
                     else:unknown+=1
                     continue
                 for k,(a,b) in windows.items():
@@ -105,12 +107,13 @@ def segment(path,plan,whitelist,start,health,deadline):
                         if size>MAX_OBJECT:z[2]+=1;z[3]+=size
                 lo,hi=windows["snapshot_24h"]
                 if lo*1000000000<=mtime<=hi*1000000000:
-                    selected.append({"id":rid,"bytes":size,"rowSha256":rd,"row":list(row)})
+                    if 0<size<=V4_CAP:selected.append({"id":rid,"bytes":size,"rowSha256":rd,"row":list(row)})
+                    else:deferred_v4+=1
         except sqlite3.OperationalError:raise Hold("range_aborted")
         need(unknown==0,"unexpected_account")
         need(time.monotonic()<deadline and health() is True and stat_pin(path)==plan["stat"],"final_health_or_drift")
         out={"schema":1,"plan_sha256":sha(plan),"start":start,"end":stop,"records":count,"bytes":total,
-             "all_rows_sha256":digest.hexdigest(),"retired_excluded":retired,"recent":summary,"selected":selected}
+             "all_rows_sha256":digest.hexdigest(),"retired_excluded":retired,"deferred_v4":deferred_v4,"recent":summary,"selected":selected}
         need(len(canonical(out))<=MAX_OUTPUT,"selection_cap")
         return out
     finally:c.close()
@@ -130,7 +133,7 @@ class Chain:
         need(r["previous_sha256"]==(self.entries[-1]["receipt_sha256"] if self.entries else "0"*64),"receipt_chain")
         need(r["receipt_sha256"]==sha({k:v for k,v in r.items() if k!="receipt_sha256"}),"receipt_sha")
         self.entries.append(r);self.next=r["end"]+1
-    def adopt(self,seg,encrypt_persist):
+    def adopt(self,seg,encrypt_persist,receipt_persist):
         need(seg["plan_sha256"]==sha(self.plan) and seg["start"]==self.next and seg["end"]==min(self.next+self.plan["chunk"]-1,self.plan["last"]),"segment_replay")
         raw=canonical(seg);need(len(raw)<=MAX_OUTPUT,"selection_cap")
         # Source authenticated segment payload; controller validates selected identities again.
@@ -143,7 +146,9 @@ class Chain:
         r={"schema":1,"plan_sha256":sha(self.plan),"start":seg["start"],"end":seg["end"],
            "records":seg["records"],"bytes":seg["bytes"],"payload_sha256":hashlib.sha256(raw).hexdigest(),
            "ciphertext_sha256":ciphertext_sha,"previous_sha256":self.entries[-1]["receipt_sha256"] if self.entries else "0"*64}
-        r["receipt_sha256"]=sha(r);self._adopt_receipt(r);return r
+        r["receipt_sha256"]=sha(r)
+        need(receipt_persist(r) is True,"receipt_persist")
+        self._adopt_receipt(r);return r
     def complete(self):
         need(self.next==self.plan["last"]+1 and sum(x["records"] for x in self.entries)==self.plan["source_count"] and
              sum(x["bytes"] for x in self.entries)==self.plan["source_bytes"],"closure_count")
